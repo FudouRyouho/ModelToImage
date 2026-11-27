@@ -3,7 +3,7 @@ import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import type { customConfig } from '~/config/customConfig';
 import type { ModelInfo } from '../types/models';
-import type { OrbitControls } from 'three/examples/jsm/Addons.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 export class SceneManager {
   private scene: THREE.Scene;
@@ -24,20 +24,79 @@ export class SceneManager {
     canvas: HTMLCanvasElement,
     config: customConfig,
     isPreview: boolean,
+    interactive = false,
   ) {
     this.config = config;
     this.scene = new THREE.Scene();
     this.camera = this.setupCamera();
-    this.renderer = this.setupRenderer(canvas, isPreview);
+    this.renderer = this.setupRenderer(canvas, isPreview, interactive);
+    if (interactive) {
+      this.controls = new OrbitControls(this.camera, canvas);
+      const options = config.scene.orbitControls;
+      this.controls.enableRotate = options.enableRotate;
+      this.controls.enableZoom = options.enableZoom;
+      this.controls.enablePan = false;
+      this.controls.zoomSpeed = options.zoomSpeed;
+      this.controls.rotateSpeed = options.rotateSpeed;
+      this.controls.minDistance = options.minDistance;
+      this.controls.maxDistance = options.maxDistance;
+      this.controls.minPolarAngle = options.minPolarAngle;
+      this.controls.maxPolarAngle = options.maxPolarAngle;
+      this.controls.minAzimuthAngle = options.minAzimuthAngle;
+      this.controls.maxAzimuthAngle = options.maxAzimuthAngle;
+    }
 
     this.setupLights();
     this.setupEnvironment();
+  }
+
+  resizePreview(width: number, height: number): void {
+    if (this.isDisposed || !this.controls || width <= 0 || height <= 0) return;
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
   }
 
   updateControls(): void {
     if (this.controls && !this.isDisposed) {
       this.controls.update();
     }
+  }
+
+  orbit(horizontal: number, vertical: number): void {
+    if (!this.controls || !this.controls.enableRotate || this.isDisposed)
+      return;
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const spherical = new THREE.Spherical().setFromVector3(offset);
+    spherical.theta = THREE.MathUtils.clamp(
+      spherical.theta + horizontal,
+      this.controls.minAzimuthAngle,
+      this.controls.maxAzimuthAngle,
+    );
+    spherical.phi = THREE.MathUtils.clamp(
+      spherical.phi + vertical,
+      this.controls.minPolarAngle,
+      this.controls.maxPolarAngle,
+    );
+    spherical.makeSafe();
+    this.camera.position
+      .copy(this.controls.target)
+      .add(offset.setFromSpherical(spherical));
+    this.controls.update();
+  }
+
+  zoom(factor: number): void {
+    if (!this.controls || !this.controls.enableZoom || this.isDisposed) return;
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const distance = THREE.MathUtils.clamp(
+      offset.length() * factor,
+      this.controls.minDistance,
+      this.controls.maxDistance,
+    );
+    this.camera.position
+      .copy(this.controls.target)
+      .add(offset.setLength(distance));
+    this.controls.update();
   }
 
   render(): void {
@@ -196,6 +255,7 @@ export class SceneManager {
       }
     });
 
+    this.controls?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.scene.clear();
@@ -233,6 +293,7 @@ export class SceneManager {
   private setupRenderer(
     canvas: HTMLCanvasElement,
     isPreview?: boolean,
+    interactive = false,
   ): THREE.WebGLRenderer {
     const renderer = new THREE.WebGLRenderer({
       canvas,
@@ -244,7 +305,7 @@ export class SceneManager {
     const { width, height, backgroundColor } = isPreview
       ? this.config.preview
       : this.config.output;
-    renderer.setSize(width, height);
+    renderer.setSize(width, height, !interactive);
     renderer.setClearColor(backgroundColor, 0);
 
     //renderer.shadowMap.enabled = true;
@@ -338,6 +399,10 @@ export class SceneManager {
     const center = box.getCenter(new THREE.Vector3());
     this.camera.position.set(center.x, center.y, distance * 2);
     this.camera.lookAt(center);
+    if (this.controls) {
+      this.controls.target.copy(center);
+      this.controls.update();
+    }
     this.camera.updateProjectionMatrix();
   }
 
