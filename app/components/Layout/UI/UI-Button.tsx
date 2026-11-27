@@ -9,6 +9,7 @@ interface IProps {
   type?: UIButtonsType;
   variant?: UIButtonsVariant;
   text?: string;
+  ariaLabel?: string;
   icon?: React.ElementType;
   iconSize?: number;
   className?: string;
@@ -20,15 +21,15 @@ interface IProps {
 const typeStyles: Record<UIButtonsType, Record<UIButtonsVariant, string>> = {
   normal: {
     primary:
-      'group inline-flex items-center justify-center bg-indigo-500 hover:bg-indigo-600 active:bg-indigo-700 focus:ring-2 focus:ring-indigo-300 focus:outline-none text-white px-4 py-2 rounded transition-all duration-200 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed',
+      'mti-legacy-button mti-legacy-button--primary group inline-flex items-center justify-center px-4 py-2',
     secondary:
-      'group bg-white/5 hover:bg-white/15 active:bg-white/10 focus:ring-2 focus:ring-indigo-300 focus:outline-none text-white hover:text-indigo-300 px-4 py-2 rounded transition-all duration-200 ease-in-out',
+      'mti-legacy-button group inline-flex items-center justify-center px-4 py-2',
   },
   icon: {
     primary:
-      'group inline-flex items-center justify-center bg-indigo-500 hover:bg-indigo-600 active:bg-indigo-700 focus:ring-2 focus:ring-indigo-300 focus:outline-none text-white w-10 h-10 rounded transition-all duration-200 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed',
+      'mti-legacy-button mti-legacy-button--primary group inline-flex items-center justify-center w-10 h-10',
     secondary:
-      'group inline-flex items-center justify-center bg-white/5 hover:bg-white/15 active:bg-white/10 focus:ring-2 focus:ring-indigo-300 focus:outline-none text-white hover:text-indigo-300 w-10 h-10 rounded transition-all duration-200 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed',
+      'mti-legacy-button group inline-flex items-center justify-center w-10 h-10',
   },
   combined: {
     primary: '',
@@ -39,19 +40,19 @@ const typeStyles: Record<UIButtonsType, Record<UIButtonsVariant, string>> = {
 const iconStyles: Record<UIButtonsVariant, string> = {
   primary:
     'transition-transform duration-200 ease-in-out group-hover:scale-110',
-  secondary:
-    'group-active:text-indigo-500 transition-all duration-300 group-hover:scale-110',
+  secondary: 'transition-all duration-300 group-hover:scale-110',
 };
 
 const textStyle: Record<UIButtonsVariant, string> = {
   primary: 'transition-colors duration-300',
-  secondary: 'group-active:text-indigo-500 transition-colors duration-300',
+  secondary: 'transition-colors duration-300',
 };
 
 const UIButtons: React.FC<IProps> = ({
   type = 'normal',
   variant = 'primary',
   text,
+  ariaLabel,
   icon: Icon,
   iconSize = 20,
   className = '',
@@ -61,6 +62,7 @@ const UIButtons: React.FC<IProps> = ({
 }) => {
   return (
     <Button
+      aria-label={ariaLabel}
       className={`${typeStyles[type][variant]} ${className}`}
       onClick={onClick}
       disabled={switcher}

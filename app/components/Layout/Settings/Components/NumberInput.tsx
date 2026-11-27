@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type React from 'react';
 import { Input } from '@headlessui/react';
 import { RotateCcw } from 'lucide-react';
@@ -31,6 +32,7 @@ const NumberInput: React.FC<IProps> = ({
   className = '',
   notifyOnReset,
 }) => {
+  const id = useId();
   const handleAddNotification = useNotification();
 
   const handleReset = () => {
@@ -42,17 +44,25 @@ const NumberInput: React.FC<IProps> = ({
 
   return (
     <div className={`flex items-center gap-2 ${className}`}>
-      <label className="text-sm">{label}</label>
+      <label htmlFor={id} className="text-sm">
+        {label}
+      </label>
       <Input
+        id={id}
         type="number"
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
         min={min}
         max={max}
         step={step}
-        className="w-24 bg-zinc-800 data-[hover]:bg-white/15 border border-white/5 data-[hover]:border-indigo-500 data-[hover]:ring-indigo-500/20 data-[focus]:border-indigo-300 outline-none p-2 rounded transition-all duration-300 ease-in-out"
+        className="mti-settings-input w-24"
       />
-      <UIButtons variant="secondary" onClick={handleReset} icon={RotateCcw} />
+      <UIButtons
+        ariaLabel={`Reset ${label}`}
+        variant="secondary"
+        onClick={handleReset}
+        icon={RotateCcw}
+      />
     </div>
   );
 };

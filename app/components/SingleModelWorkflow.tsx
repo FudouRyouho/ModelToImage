@@ -1,37 +1,102 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import type { customConfig } from '~/config/customConfig';
 import { selectConfig } from '~/store/configSlince';
 import { addNotification } from '~/store/NotificationsSlice';
+import {
+  createPreviewSessionOwner,
+  previewStatusLabel,
+  updateWorkflowErrors,
+  type PreviewSession,
+  type PreviewStatus,
+} from '~/utils/previewSession';
+import type { RenderModelJobResult } from '~/utils/renderModelJob';
 import Settings from './Layout/Settings/Settings';
 import { ModelProcessor } from './ModelProcessor';
+import { ModelPreview, type ModelPreviewHandle } from './ModelPreview';
 
 export default function SingleModelWorkflow() {
   const dispatch = useDispatch();
   const config = useSelector(selectConfig);
+  const [owner] = useState(() => createPreviewSessionOwner());
   const [file, setFile] = useState<File | null>(null);
+  const [session, setSession] = useState<PreviewSession | null>(null);
+  const [previewStatus, setPreviewStatus] = useState<PreviewStatus>('empty');
+  const selection = useRef(0);
   const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState('');
+  const [errors, updateErrors] = useReducer(updateWorkflowErrors, {
+    preview: null,
+    render: null,
+  });
+  const error = errors.preview ?? errors.render;
+  const [result, setResult] = useState<RenderModelJobResult | null>(null);
+  const [mode, setMode] = useState<'gif' | 'model'>('model');
   const [job, setJob] = useState<{
     id: number;
-    file: File;
+    session: PreviewSession;
     config: customConfig;
   } | null>(null);
+  const preview = useRef<ModelPreviewHandle>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!file) return;
+    let active = true;
+    const selected = selection.current;
+    void owner
+      .replace(file)
+      .then((next) => {
+        if (active && selected === selection.current && next) setSession(next);
+      })
+      .catch((cause: unknown) => {
+        if (!active || selected !== selection.current) return;
+        setPreviewStatus('error');
+        updateErrors({
+          type: 'preview-error',
+          message:
+            cause instanceof Error ? cause.message : 'Unable to process ZIP',
+        });
+      });
+    return () => {
+      active = false;
+      owner.close();
+    };
+  }, [file, owner]);
+
   const onSettled = useCallback(
-    (error?: string) => {
+    (next: RenderModelJobResult | null, failure?: string) => {
       setBusy(false);
+      setResult(next);
+      updateErrors({ type: 'render-error', message: failure ?? null });
+      setStage(failure ? 'error' : 'complete');
       dispatch(
         addNotification({
-          type: error ? 'error' : 'success',
-          message: error ?? 'PNG and GIF are ready to download.',
+          type: failure ? 'error' : 'success',
+          message: failure ?? 'PNG and GIF are ready to download.',
         }),
       );
     },
     [dispatch],
   );
+  const onProgress = useCallback((next: string) => setStage(next), []);
+  const onPreviewError = useCallback((cause: unknown) => {
+    setPreviewStatus('error');
+    updateErrors({
+      type: 'preview-error',
+      message: cause instanceof Error ? cause.message : 'Unable to process ZIP',
+    });
+  }, []);
+  const onPreviewLoading = useCallback(() => {
+    setPreviewStatus('loading');
+  }, []);
+  const onPreviewReady = useCallback(() => {
+    setPreviewStatus('ready');
+    updateErrors({ type: 'preview-ready' });
+  }, []);
 
   const start = () => {
-    if (!file || busy) return;
-    // The existing PNG encoder uses frame 2. Reject unusable settings before import.
+    if (!session || busy) return;
     if (
       !Number.isSafeInteger(config.animation.totalFrames) ||
       config.animation.totalFrames < 2 ||
@@ -51,64 +116,250 @@ export default function SingleModelWorkflow() {
       );
       return;
     }
+    setResult(null);
+    setMode('model');
+    updateErrors({ type: 'render-error', message: null });
+    setStage('loading');
     setBusy(true);
-    setJob((previous) => ({ id: (previous?.id ?? 0) + 1, file, config }));
+    setJob((previous) => ({ id: (previous?.id ?? 0) + 1, session, config }));
   };
-
+  const name = result?.model.name.replace(/\.obj$/i, '') ?? 'model';
   return (
-    <div className="space-y-6">
-      <h1 className="text-3xl font-bold">ModelToImage</h1>
-      <p>
-        One local OBJ ZIP → PNG and animated GIF. Files are processed in your
-        browser, not uploaded.
-      </p>
-      <p>
-        Include exactly one OBJ, optionally one MTL and its PNG/JPEG/TGA
-        textures. ZIP limit: 64 MiB, 128 entries, 64 MiB per entry, 128 MiB
-        expanded.
-      </p>
-      <div className="flex flex-wrap items-center gap-4">
-        <label htmlFor="model-zip">Model ZIP</label>
-        <input
-          id="model-zip"
-          type="file"
-          accept=".zip,application/zip"
-          disabled={busy}
-          onChange={(event) => {
-            setFile(event.target.files?.[0] ?? null);
-            setJob(null);
-          }}
-        />
+    <main className="mti-app">
+      <header className="mti-topbar">
+        <h1>ModelToImage</h1>
+        <p>
+          One local OBJ ZIP → PNG and animated GIF. Files are processed in your
+          browser, not uploaded.
+        </p>
         <button
           type="button"
-          className="rounded bg-blue-600 px-4 py-2 disabled:opacity-50"
-          disabled={!file || busy}
+          className="mti-button"
+          disabled={busy}
+          onClick={() => input.current?.click()}
+        >
+          Choose ZIP
+        </button>
+        <button
+          type="button"
+          className="mti-button mti-button--primary"
+          disabled={!session || busy}
           onClick={start}
         >
           {busy ? 'Processing…' : 'Generate PNG + GIF'}
         </button>
+      </header>
+      <div className="mti-workbench">
+        <aside
+          className="mti-panel mti-source"
+          aria-label="Model ZIP and results"
+        >
+          <div className="mti-panel-heading">
+            <div>
+              <p className="mti-eyebrow">Input</p>
+              <h2>Model ZIP</h2>
+            </div>
+            <span className="mti-tag">Local</span>
+          </div>
+          <div className="mti-file-card">
+            <label htmlFor="model-zip">
+              {file ? 'Selected ZIP' : 'No ZIP selected'}
+            </label>
+            <input
+              ref={input}
+              id="model-zip"
+              className="mti-file-input"
+              type="file"
+              accept=".zip,application/zip"
+              disabled={busy}
+              onChange={(event) => {
+                if (busy) return;
+                const next = event.target.files?.[0] ?? null;
+                selection.current++;
+                owner.close();
+                setPreviewStatus(next ? 'loading' : 'empty');
+                setSession(null);
+                setFile(next);
+                setJob(null);
+                setResult(null);
+                setMode('model');
+                updateErrors({ type: 'reset' });
+                setStage('');
+                event.target.value = '';
+              }}
+            />
+            {file && <p>{file.name}</p>}
+          </div>
+          <details className="mti-disclosure">
+            <summary>ZIP requirements</summary>
+            <p>
+              Include exactly one OBJ, optionally one MTL and its PNG/JPEG/TGA
+              textures. ZIP limit: 64 MiB, 128 entries, 64 MiB per entry, 128
+              MiB expanded.
+            </p>
+          </details>
+          {result && (
+            <section className="mti-results" aria-label="Generated files">
+              <h3>Generated files</h3>
+              <img
+                className="mti-result-png"
+                src={result.pngUrl}
+                alt={`${name} PNG render`}
+              />
+              <p>
+                <a
+                  className="mti-link"
+                  href={result.pngUrl}
+                  download={`${name}.png`}
+                >
+                  Download PNG
+                </a>
+              </p>
+              <p>
+                <a
+                  className="mti-link"
+                  href={result.gifUrl}
+                  download={`${name}.gif`}
+                >
+                  Download GIF
+                </a>
+              </p>
+            </section>
+          )}
+          <p className="mti-note">
+            Download both results before selecting another ZIP or starting
+            again.
+          </p>
+        </aside>
+        <section className="mti-viewport" aria-label="Model and GIF preview">
+          <div className="mti-view-head">
+            <div
+              className="mti-segmented"
+              role="group"
+              aria-label="Preview mode"
+            >
+              <button
+                type="button"
+                aria-pressed={mode === 'model'}
+                disabled={!session}
+                onClick={() => setMode('model')}
+              >
+                Model
+              </button>
+              <button
+                type="button"
+                aria-pressed={mode === 'gif'}
+                disabled={!result || busy}
+                onClick={() => setMode('gif')}
+              >
+                GIF preview
+              </button>
+            </div>
+            <span className="mti-tag">
+              {previewStatusLabel(
+                error ? 'error' : previewStatus,
+                busy,
+                !!result,
+              )}
+            </span>
+          </div>
+          <div className="mti-stage">
+            {session && (
+              <div className="mti-preview" hidden={mode !== 'model'}>
+                <ModelPreview
+                  ref={preview}
+                  session={session}
+                  config={config}
+                  onError={onPreviewError}
+                  onLoading={onPreviewLoading}
+                  onReady={onPreviewReady}
+                />
+              </div>
+            )}
+            {mode === 'gif' && result && (
+              <img
+                className="mti-gif"
+                src={result.gifUrl}
+                alt={`${name} animated GIF render`}
+              />
+            )}
+            {!file && (
+              <div className="mti-empty">
+                <h2>Preview your OBJ</h2>
+                <p>Choose a model ZIP to load a local preview.</p>
+              </div>
+            )}
+            {error && (
+              <div className="mti-alert" role="alert">
+                <h2>Unable to process ZIP</h2>
+                <p>{error}</p>
+              </div>
+            )}
+            {busy && (
+              <p className="mti-stage-status mti-status" role="status">
+                <span className="mti-status__spinner" aria-hidden="true" />
+                Status: {stage}
+              </p>
+            )}
+            {session && mode === 'model' && (
+              <div className="mti-controls">
+                <span>
+                  Drag to orbit · scroll to zoom · arrow keys to orbit
+                </span>
+                <div>
+                  <button
+                    type="button"
+                    className="mti-button"
+                    aria-label="Zoom out"
+                    onClick={() => preview.current?.zoomOut()}
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className="mti-button"
+                    aria-label="Zoom in"
+                    onClick={() => preview.current?.zoomIn()}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+          <p className="mti-caption">
+            {mode === 'gif'
+              ? 'Previewing the generated GIF in this viewport.'
+              : 'GIF preview is available after generation.'}
+          </p>
+          {job && (
+            <ModelProcessor
+              key={job.id}
+              session={job.session}
+              config={job.config}
+              onProgress={onProgress}
+              onSettled={onSettled}
+            />
+          )}
+        </section>
+        <aside className="mti-panel mti-settings" aria-label="Render settings">
+          <div className="mti-panel-heading">
+            <div>
+              <p className="mti-eyebrow">Inspector</p>
+              <h2>Render settings</h2>
+            </div>
+            <span className="mti-tag">Next run</span>
+          </div>
+          <p>PNG + GIF are generated on every run.</p>
+          <fieldset disabled={busy}>
+            <Settings />
+          </fieldset>
+        </aside>
       </div>
-      <p>
-        Keep this tab open until processing finishes. Download both results
-        before selecting another ZIP or starting again.
-      </p>
-      {job && (
-        <ModelProcessor
-          key={job.id}
-          file={job.file}
-          config={job.config}
-          onSettled={onSettled}
-        />
-      )}
-      <details>
-        <summary className="cursor-pointer">Render settings</summary>
-        <p>
-          Settings apply to the next run. Every run generates both PNG and GIF.
-        </p>
-        <fieldset disabled={busy} className="min-w-0 overflow-x-auto">
-          <Settings />
-        </fieldset>
-      </details>
-    </div>
+      <footer className="mti-footer">
+        Keep this tab open until processing finishes. Files are processed in
+        your browser, not uploaded.
+      </footer>
+    </main>
   );
 }

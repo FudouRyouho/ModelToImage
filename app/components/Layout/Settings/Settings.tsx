@@ -23,27 +23,14 @@ import NumberInput from './Components/NumberInput';
 import ColorInput from './Components/ColorInput';
 import Vector3Input from './Components/Vector3Input';
 import SettingsCard from './Components/Settings-card';
-import Masonry from 'react-masonry-css';
 import SelectMenu from './Components/SelectMenu';
 
 const Settings: React.FC = () => {
   const dispatch = useDispatch();
   const config = useSelector((state: RootState) => selectConfig(state));
 
-  const breakpointColumns = {
-    default: 5,
-    840: 1,
-    1140: 2,
-    1440: 3,
-    1740: 4,
-  };
-
   return (
-    <Masonry
-      breakpointCols={breakpointColumns}
-      className="flex flex-auto w-max gap-4 p-8"
-      columnClassName=""
-    >
+    <div className="mti-settings-list">
       {/* Camera Settings */}
       <SettingsCard label="Camera" Icon={Camera}>
         <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
@@ -245,8 +232,14 @@ const Settings: React.FC = () => {
         </div>
 
         <div className="space-y-2">
-          <h4 className="text-sm font-medium">Auto Rotate</h4>
+          <label
+            htmlFor="animation-auto-rotate"
+            className="block text-sm font-medium"
+          >
+            Auto Rotate
+          </label>
           <input
+            id="animation-auto-rotate"
             type="checkbox"
             checked={config.animation.autoRotate}
             onChange={() =>
@@ -380,7 +373,7 @@ const Settings: React.FC = () => {
           }}
         />
       </SettingsCard>
-    </Masonry>
+    </div>
   );
 };
 
