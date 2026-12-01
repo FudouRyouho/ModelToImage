@@ -336,6 +336,39 @@ try {
     'wide no horizontal overflow',
     'document.documentElement.scrollWidth <= innerWidth',
   );
+  const layout = `(() => {
+    const wb = document.querySelector('.mti-workbench').getBoundingClientRect();
+    const st = document.querySelector('.mti-settings');
+    return { doc: document.documentElement.scrollHeight, wb: wb.height, scrollable: st.scrollHeight > st.clientHeight, overflowY: getComputedStyle(st).overflowY };
+  })()`;
+  await evaluate(
+    `document.querySelectorAll('.mti-settings details').forEach(detail => detail.open = false)`,
+  );
+  const collapsed = await evaluate(layout);
+  await evaluate(
+    `document.querySelectorAll('.mti-settings details').forEach(detail => detail.open = true)`,
+  );
+  const expanded = await evaluate(layout);
+  assert.ok(
+    expanded.doc <= collapsed.doc && Math.abs(expanded.wb - collapsed.wb) <= 1,
+    `expanding settings changed page height: ${JSON.stringify({ collapsed, expanded })}`,
+  );
+  assert.ok(
+    expanded.scrollable && ['auto', 'scroll'].includes(expanded.overflowY),
+    `inspector lacks own vertical scroll: ${JSON.stringify(expanded)}`,
+  );
+  await check(
+    'inspector scrolls independently and last control is reachable',
+    `(() => {
+    const st = document.querySelector('.mti-settings');
+    st.scrollTop = st.scrollHeight;
+    const last = [...st.querySelectorAll('input, button')].filter(el => el.getClientRects().length).pop();
+    const r = last.getBoundingClientRect(), b = st.getBoundingClientRect();
+    const ok = st.scrollTop > 0 && scrollY === 0 && r.bottom <= b.bottom + 1 && r.top >= b.top;
+    st.scrollTop = 0;
+    return ok;
+  })()`,
+  );
   await cdp('Emulation.setDeviceMetricsOverride', {
     width: 390,
     height: 844,
@@ -343,6 +376,10 @@ try {
     mobile: true,
   });
   await delay(300);
+  await check(
+    'narrow inspector grows with page and is not clipped',
+    `(() => { const st = document.querySelector('.mti-settings'); return st.scrollHeight <= st.clientHeight + 1 && getComputedStyle(st).overflowY === 'visible'; })()`,
+  );
   await check(
     'narrow no horizontal overflow',
     'document.documentElement.scrollWidth <= innerWidth',

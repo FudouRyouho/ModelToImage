@@ -20,6 +20,24 @@
   grid-template-columns: 260px minmax(360px, 1fr) 318px;
   min-height: calc(100vh - 110px);
 }
+@media (min-width: 901px) {
+  .mti-workbench {
+    height: max(calc(100vh - 110px), 620px);
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .mti-source,
+  .mti-settings {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .mti-settings {
+    position: relative;
+  }
+  .mti-viewport {
+    min-height: 0;
+  }
+}
 .mti-source {
   border-right: 1px solid var(--mti-border-color);
 }
