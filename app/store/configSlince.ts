@@ -41,15 +41,6 @@ const normalizeConfigColors = (config: ConfigState): ConfigState => ({
       config.scene?.background,
       defaultConfig.scene.background,
     ),
-    ...(config.scene?.fog && {
-      fog: {
-        ...config.scene.fog,
-        color: normalizeColor(
-          config.scene.fog.color,
-          defaultConfig.scene.fog.color,
-        ),
-      },
-    }),
   },
   lighting: {
     ...config.lighting,
@@ -73,19 +64,37 @@ const normalizeConfigColors = (config: ConfigState): ConfigState => ({
 type PlainRecord = Record<string, unknown>;
 type Migration = (config: PlainRecord) => PlainRecord;
 
-// Migration N transforms a version-N config into version N+1. Later tasks add
-// entries here to remove or rename keys. Version 0 = legacy unversioned data;
-// out-of-range numbers (e.g. GIF quality > 30) are clamped by sanitizeNumbers.
-export const CONFIG_MIGRATIONS: Record<number, Migration> = {
-  0: (config) => config,
-};
-
 const isPlainRecord = (value: unknown): value is PlainRecord =>
   !!value &&
   typeof value === 'object' &&
   !Array.isArray(value) &&
   (Object.getPrototypeOf(value) === Object.prototype ||
     Object.getPrototypeOf(value) === null);
+
+const without = (record: PlainRecord, key: string): PlainRecord => {
+  return Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
+};
+
+// Migration N transforms a version-N config into version N+1. Later tasks add
+// entries here to remove or rename keys. Version 0 = legacy unversioned data;
+// out-of-range numbers (e.g. GIF quality > 30) are clamped by sanitizeNumbers.
+export const CONFIG_MIGRATIONS: Record<number, Migration> = {
+  0: (config) => config,
+  // v2 removes controls that never affected output (fog, preview size,
+  // model scale, camera position) and turns the ineffective legacy camera
+  // aspect into "auto" (null). Everything else, including unknown keys, stays.
+  1: (config) => {
+    const next: PlainRecord = without(config, 'preview');
+    if (isPlainRecord(next.scene)) next.scene = without(next.scene, 'fog');
+    if (isPlainRecord(next.model)) next.model = without(next.model, 'scale');
+    if (isPlainRecord(next.camera)) {
+      const camera = without(next.camera, 'position');
+      if ('aspect' in camera) camera.aspect = null;
+      next.camera = camera;
+    }
+    return next;
+  },
+};
 
 export const migrateConfig = (
   stored: PlainRecord,
@@ -109,6 +118,8 @@ export const migrateConfig = (
 // A stored value whose type differs from the default's primitive type (e.g.
 // null from a serialized Infinity) falls back to the default.
 const mergeWithDefaults = (defaults: unknown, stored: unknown): unknown => {
+  // A null default marks an optional value (e.g. camera.aspect): keep stored.
+  if (defaults === null) return stored === undefined ? null : stored;
   if (isPlainRecord(defaults)) {
     if (!isPlainRecord(stored)) return defaults;
     const out: PlainRecord = { ...stored };
@@ -131,6 +142,10 @@ const sanitizeNumbers = (config: ConfigState): ConfigState => {
     camera: {
       ...config.camera,
       fov: clampToRange(R.fov, config.camera.fov, d.camera.fov),
+      aspect:
+        typeof config.camera.aspect === 'number'
+          ? clampToRange(R.aspect, config.camera.aspect, R.aspect.min)
+          : null,
     },
     lighting: {
       ambient: {
@@ -220,10 +235,6 @@ const configSlice = createSlice({
         saveConfig(state);
       }
     },
-    updateCameraPosition: (state, action: PayloadAction<Vector3Update>) => {
-      state.camera.position = { ...state.camera.position, ...action.payload };
-      saveConfig(state);
-    },
     updateCameraFov: (state, action: PayloadAction<number>) => {
       state.camera.fov = clampToRange(
         CONFIG_RANGES.fov,
@@ -232,8 +243,15 @@ const configSlice = createSlice({
       );
       saveConfig(state);
     },
-    updateCameraAspect: (state, action: PayloadAction<number>) => {
-      state.camera.aspect = action.payload;
+    updateCameraAspect: (state, action: PayloadAction<number | null>) => {
+      state.camera.aspect =
+        action.payload === null
+          ? null
+          : clampToRange(
+              CONFIG_RANGES.aspect,
+              action.payload,
+              state.camera.aspect ?? CONFIG_RANGES.aspect.min,
+            );
       saveConfig(state);
     },
     updateSceneBackground: (
@@ -244,13 +262,6 @@ const configSlice = createSlice({
         action.payload,
         state.scene.background,
       );
-      saveConfig(state);
-    },
-    updateSceneFog: (
-      state,
-      action: PayloadAction<customConfig['scene']['fog']>,
-    ) => {
-      state.scene.fog = action.payload;
       saveConfig(state);
     },
     updateAmbientLight: (state, action: PayloadAction<LightingUpdate>) => {
@@ -302,10 +313,6 @@ const configSlice = createSlice({
       state.animation = next;
       saveConfig(state);
     },
-    updateModelScale: (state, action: PayloadAction<Vector3Update>) => {
-      state.model.scale = { ...state.model.scale, ...action.payload };
-      saveConfig(state);
-    },
     updateModelPosition: (state, action: PayloadAction<Vector3Update>) => {
       state.model.position = { ...state.model.position, ...action.payload };
       saveConfig(state);
@@ -337,13 +344,6 @@ const configSlice = createSlice({
       state.output = next;
       saveConfig(state);
     },
-    updatePreview: (
-      state,
-      action: PayloadAction<Partial<customConfig['preview']>>,
-    ) => {
-      state.preview = { ...state.preview, ...action.payload };
-      saveConfig(state);
-    },
     updateDebug: (state, action: PayloadAction<customConfig['debug']>) => {
       state.debug = action.payload;
       saveConfig(state);
@@ -355,19 +355,15 @@ export const {
   updateConfig,
   resetConfig,
   resetOption,
-  updateCameraPosition,
   updateCameraFov,
   updateCameraAspect,
   updateSceneBackground,
-  updateSceneFog,
   updateAmbientLight,
   updateDirectionalLight,
   updateAnimation,
-  updateModelScale,
   updateModelPosition,
   updateModelSize,
   updateOutput,
-  updatePreview,
   updateDebug,
 } = configSlice.actions;
 
@@ -378,7 +374,6 @@ export const selectLighting = (state: RootState) => state.config.lighting;
 export const selectAnimation = (state: RootState) => state.config.animation;
 export const selectModel = (state: RootState) => state.config.model;
 export const selectOutput = (state: RootState) => state.config.output;
-export const selectPreview = (state: RootState) => state.config.preview;
 export const selectDebug = (state: RootState) => state.config.debug;
 
 export default configSlice.reducer;

@@ -18,6 +18,7 @@ interface IProps {
   max?: number;
   step?: number;
   className?: string;
+  disabled?: boolean;
   notifyOnReset?: {
     type: NotificationType;
     message: string;
@@ -34,6 +35,7 @@ const NumberInput: React.FC<IProps> = ({
   max: maxProp,
   step: stepProp,
   className = '',
+  disabled = false,
   notifyOnReset,
 }) => {
   const min = range?.min ?? minProp;
@@ -89,6 +91,7 @@ const NumberInput: React.FC<IProps> = ({
           // Only commit when the draft is dirty (differs from the store).
           if (next !== value) onChange(next);
         }}
+        disabled={disabled}
         min={min}
         max={max}
         step={step}

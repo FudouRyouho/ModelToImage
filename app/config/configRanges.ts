@@ -12,6 +12,8 @@ export const CONFIG_RANGES = {
   fov: { min: 20, max: 120, step: 1, integer: false },
   ambientIntensity: { min: 0, max: 3, step: 0.05, integer: false },
   directionalIntensity: { min: 0, max: 5, step: 0.1, integer: false },
+  // Optional camera aspect override; null means auto (output ratio).
+  aspect: { min: 0.25, max: 4, step: 0.05, integer: false },
   totalFrames: { min: 2, max: 360, step: 1, integer: true },
   fps: { min: 1, max: 60, step: 1, integer: false },
   outputSize: { min: 16, max: 2048, step: 1, integer: true },
@@ -65,8 +67,15 @@ export const parseNumberInput = (
   return { kind: 'live', value };
 };
 
+// Aspect of the final PNG/GIF projection: the override, else output ratio.
+export const resolveProjectionAspect = (config: {
+  camera?: { aspect?: number | null };
+  output: { width: number; height: number };
+}): number =>
+  config.camera?.aspect ?? config.output.width / config.output.height;
+
 interface GuardConfig {
-  camera?: { fov?: unknown };
+  camera?: { fov?: unknown; aspect?: unknown };
   lighting?: {
     ambient?: { intensity?: unknown };
     directional?: { intensity?: unknown };
@@ -98,6 +107,10 @@ export const findRangeError = (config: GuardConfig): string | null => {
     ],
     ['GIF quality', CONFIG_RANGES.gifQuality, config.output.quality],
   ];
+  const aspect = config.camera?.aspect;
+  if (aspect !== null && aspect !== undefined) {
+    checks.push(['Camera aspect', CONFIG_RANGES.aspect, aspect]);
+  }
   for (const [label, range, value] of checks) {
     if (!isInRange(range, value)) return `${describe(label, range)}.`;
   }

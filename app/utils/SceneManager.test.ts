@@ -5,6 +5,7 @@ import {
   RENDER_RENDERER_MESSAGE,
   RendererCreationError,
   SceneManager,
+  fitDistance,
 } from './SceneManager';
 
 class TestProgressEvent extends Event {
@@ -125,4 +126,31 @@ void test('releasing the renderer frees the context once and survives a later di
   manager.resizePreview(10, 10);
   manager.dispose();
   assert.deepEqual(calls, ['dispose', 'loss']);
+});
+
+const legacyDistance = (maxDim: number, fovDeg: number) =>
+  (maxDim / (2 * Math.tan((fovDeg * Math.PI) / 180 / 2))) * 2;
+
+void test('fitDistance keeps landscape and square framing unchanged', () => {
+  for (const aspect of [1, 1.5, 2, 4]) {
+    for (const fov of [20, 75, 120]) {
+      assert.ok(
+        Math.abs(fitDistance(3, fov, aspect) - legacyDistance(3, fov)) < 1e-9,
+      );
+    }
+  }
+});
+
+void test('fitDistance moves back for portrait and never clips a sphere', () => {
+  for (const aspect of [0.25, 0.5, 0.75]) {
+    for (const fov of [20, 75, 120]) {
+      const maxDim = 2;
+      const distance = fitDistance(maxDim, fov, aspect);
+      assert.ok(distance > legacyDistance(maxDim, fov));
+      const v = (fov * Math.PI) / 180;
+      const h = 2 * Math.atan(Math.tan(v / 2) * aspect);
+      const half = Math.min(v, h) / 2;
+      assert.ok(distance * Math.sin(half) >= maxDim / 2);
+    }
+  }
 });

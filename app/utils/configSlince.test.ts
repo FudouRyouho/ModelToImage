@@ -61,7 +61,6 @@ void test('legacy persisted Color {r,g,b} loads as hex and keeps other fields', 
   const saved = {
     ...defaultConfig,
     camera: { ...defaultConfig.camera, fov: 33 },
-    model: { ...defaultConfig.model, scale: { x: 2, y: 3, z: 4 } },
     scene: { ...defaultConfig.scene, background: legacy('#336699') },
     lighting: {
       ambient: { ...defaultConfig.lighting.ambient, color: legacy('#ff0000') },
@@ -79,7 +78,6 @@ void test('legacy persisted Color {r,g,b} loads as hex and keeps other fields', 
   assert.equal(state.lighting.ambient.color, 0xff0000);
   assert.equal(state.lighting.directional.color, 0x123456);
   assert.equal(state.camera.fov, 33);
-  assert.deepEqual(state.model.scale, { x: 2, y: 3, z: 4 });
   assert.deepEqual((state as unknown as { extra: unknown }).extra, {
     keep: true,
   });
@@ -146,4 +144,109 @@ void test('updateConfig never persists out-of-range numbers', async () => {
   assert.equal(written.output.width, 2048);
   assert.equal(written.output.quality, 30);
   assert.equal(written.version, defaultConfig.version);
+});
+
+const legacyV1 = () => ({
+  ...structuredClone(defaultConfig),
+  version: 1,
+  camera: {
+    fov: 44,
+    position: { x: 1, y: 2, z: 3 },
+    aspect: 1000,
+  },
+  scene: {
+    background: 0x445566,
+    fog: { color: 0xcccccc, near: 50, far: 15, density: 0.3 },
+    orbitControls: structuredClone(defaultConfig.scene.orbitControls),
+    unknownScene: 'keep-me',
+  },
+  model: {
+    scale: { x: 2, y: 3, z: 4 },
+    position: { x: 7, y: 8, z: 9 },
+    defaultSize: 3,
+  },
+  preview: { width: 1, height: 2, quality: 3, backgroundColor: 4 },
+  output: { width: 640, height: 320, quality: 7, backgroundColor: 0 },
+  extra: { keep: true },
+});
+
+void test('migration 1->2 drops removed keys, nulls aspect, keeps the rest', async () => {
+  const raw = JSON.stringify(legacyV1());
+  const { mod, store } = await loadSlice(raw);
+  const state = mod.default(undefined, { type: 'init' }) as unknown as Record<
+    string,
+    Record<string, unknown>
+  >;
+  assert.equal(state.version, 2);
+  assert.equal('fog' in state.scene!, false);
+  assert.equal('preview' in state, false);
+  assert.equal('scale' in state.model!, false);
+  assert.equal('position' in state.camera!, false);
+  assert.equal(state.camera!.aspect, null);
+  assert.equal(state.camera!.fov, 44);
+  assert.equal(state.scene!.background, 0x445566);
+  assert.equal(state.scene!.unknownScene, 'keep-me');
+  assert.deepEqual(state.model!.position, { x: 7, y: 8, z: 9 });
+  assert.equal(state.model!.defaultSize, 3);
+  assert.deepEqual(state.extra, { keep: true });
+  assert.equal(state.output!.width, 640);
+  assert.equal(store.get('appConfig'), raw, 'loading must not rewrite storage');
+});
+
+void test('migration 1->2 applies the same way through migrateConfig', async () => {
+  const { mod } = await loadSlice();
+  const out = mod.migrateConfig(legacyV1()) as Record<string, unknown>;
+  assert.equal(out.version, 2);
+  assert.equal('preview' in out, false);
+  assert.deepEqual(Object.keys(mod.CONFIG_MIGRATIONS).map(Number), [0, 1]);
+});
+
+void test('the next save after a v1 load writes version 2 without removed keys', async () => {
+  const { mod, store } = await loadSlice(JSON.stringify(legacyV1()));
+  const state = mod.default(undefined, { type: 'init' });
+  mod.default(state, mod.updateCameraFov(50));
+  const written = JSON.parse(store.get('appConfig')!) as {
+    version: number;
+    camera: { fov: number; aspect: unknown };
+    scene: object;
+    model: object;
+    extra: unknown;
+  };
+  assert.equal(written.version, 2);
+  assert.equal(written.camera.fov, 50);
+  assert.equal(written.camera.aspect, null);
+  assert.equal('preview' in written, false);
+  assert.equal('fog' in written.scene, false);
+  assert.equal('scale' in written.model, false);
+  assert.equal('position' in written.camera, false);
+  assert.deepEqual(written.extra, { keep: true });
+});
+
+void test('camera aspect defaults to null, accepts a clamped number and resets to auto', async () => {
+  const { mod } = await loadSlice();
+  let state = mod.default(undefined, { type: 'init' });
+  assert.equal(state.camera.aspect, null);
+  state = mod.default(state, mod.updateCameraAspect(1.5));
+  assert.equal(state.camera.aspect, 1.5);
+  state = mod.default(state, mod.updateCameraAspect(100));
+  assert.equal(state.camera.aspect, 4);
+  state = mod.default(state, mod.resetOption({ path: 'camera.aspect' }));
+  assert.equal(state.camera.aspect, null);
+  state = mod.default(state, mod.updateCameraAspect(2));
+  state = mod.default(state, mod.updateCameraAspect(null));
+  assert.equal(state.camera.aspect, null);
+});
+
+void test('a stored v2 aspect override survives load and clamps when out of range', async () => {
+  const keep = await loadSlice(
+    JSON.stringify({ ...defaultConfig, camera: { fov: 75, aspect: 1.25 } }),
+  );
+  assert.equal(
+    keep.mod.default(undefined, { type: 'init' }).camera.aspect,
+    1.25,
+  );
+  const wild = await loadSlice(
+    JSON.stringify({ ...defaultConfig, camera: { fov: 75, aspect: 1000 } }),
+  );
+  assert.equal(wild.mod.default(undefined, { type: 'init' }).camera.aspect, 4);
 });
