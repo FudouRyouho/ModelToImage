@@ -84,6 +84,8 @@ export class SceneManager {
 
   private currentObject: THREE.Object3D | null = null;
 
+  private modelHolder: THREE.Group | null = null;
+
   private config: customConfig;
 
   private isDisposed: boolean = false;
@@ -224,6 +226,7 @@ export class SceneManager {
         }
       });
       this.currentObject = null;
+      this.modelHolder = null;
     }
 
     // Hold the manager open across MTL preload and OBJ load so texture completion
@@ -269,7 +272,8 @@ export class SceneManager {
       }
       if (resourceError) throw resourceError;
       this.prepareModel(object);
-      const { root, radius } = buildModelRig(object, this.config.model);
+      const { root, holder, radius } = buildModelRig(object, this.config.model);
+      this.modelHolder = holder;
       this.modelRadius = radius;
       this.fitCamera();
       this.pendingFit = !!this.controls && !this.containerSized;
@@ -376,7 +380,25 @@ export class SceneManager {
     if (newConfig.lighting) {
       this.updateLights();
     }
-    if (newConfig.output) {
+    if (newConfig.model && this.modelHolder) {
+      const { defaultSize, position } = newConfig.model;
+      this.modelHolder.scale.setScalar(defaultSize);
+      this.modelHolder.position.set(position.x, position.y, position.z);
+    }
+    if (this.controls && (newConfig.camera || newConfig.model)) {
+      const framing = referenceFraming(
+        this.config.camera.fov,
+        this.camera.aspect,
+        {
+          ...this.config.model,
+          radius: this.modelRadius,
+        },
+      );
+      const distance = this.camera.position.distanceTo(this.controls.target);
+      this.controls.minDistance = Math.min(distance, framing.minDistance);
+      this.controls.maxDistance = Math.max(distance, framing.maxDistance);
+    }
+    if (newConfig.output && !this.controls) {
       this.updateRenderer();
     }
   }
