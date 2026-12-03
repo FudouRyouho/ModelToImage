@@ -49,7 +49,7 @@ export function previewStatusLabel(
 }
 
 export function startPreviewConsumer<
-  T extends { load(): Promise<void>; dispose(): void },
+  T extends { load(): Promise<void>; dispose(): void; discard?(): void },
 >(
   session: PreviewSession,
   create: () => T,
@@ -85,8 +85,12 @@ export function startPreviewConsumer<
   };
   void run();
   return () => {
+    const wasActive = active;
     active = false;
     if (!loading) cleanup();
+    // The package lease must outlive the pending load, but GPU resources must
+    // not: superseded consumers would otherwise pile up WebGL contexts.
+    else if (wasActive) scene?.discard?.();
   };
 }
 

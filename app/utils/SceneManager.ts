@@ -5,6 +5,24 @@ import type { customConfig } from '~/config/customConfig';
 import type { ModelInfo } from '../types/models';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
+export const PREVIEW_RENDERER_MESSAGE =
+  'The WebGL preview could not start. Reload the page or check that hardware acceleration is enabled.';
+export const RENDER_RENDERER_MESSAGE =
+  'The WebGL renderer could not start, so the PNG and GIF were not generated. Reload the page or check that hardware acceleration is enabled.';
+
+export class RendererCreationError extends Error {
+  readonly target: 'preview' | 'render';
+
+  constructor(cause: unknown, target: 'preview' | 'render') {
+    super(
+      target === 'preview' ? PREVIEW_RENDERER_MESSAGE : RENDER_RENDERER_MESSAGE,
+      { cause },
+    );
+    this.name = 'RendererCreationError';
+    this.target = target;
+  }
+}
+
 export class SceneManager {
   private scene: THREE.Scene;
 
@@ -19,6 +37,8 @@ export class SceneManager {
   private config: customConfig;
 
   private isDisposed: boolean = false;
+
+  private rendererReleased: boolean = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -51,7 +71,14 @@ export class SceneManager {
   }
 
   resizePreview(width: number, height: number): void {
-    if (this.isDisposed || !this.controls || width <= 0 || height <= 0) return;
+    if (
+      this.isDisposed ||
+      this.rendererReleased ||
+      !this.controls ||
+      width <= 0 ||
+      height <= 0
+    )
+      return;
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -100,7 +127,7 @@ export class SceneManager {
   }
 
   render(): void {
-    if (!this.isDisposed) {
+    if (!this.isDisposed && !this.rendererReleased) {
       this.renderer.render(this.scene, this.camera);
     }
   }
@@ -191,7 +218,7 @@ export class SceneManager {
   }
 
   async captureFrames(): Promise<string[]> {
-    if (!this.currentObject || this.isDisposed) {
+    if (!this.currentObject || this.isDisposed || this.rendererReleased) {
       throw new Error('No model loaded or SceneManager has been disposed');
     }
 
@@ -223,7 +250,7 @@ export class SceneManager {
   }
 
   async captureFrame(): Promise<string> {
-    if (!this.currentObject || this.isDisposed) {
+    if (!this.currentObject || this.isDisposed || this.rendererReleased) {
       throw new Error('No model loaded or SceneManager has been disposed');
     }
 
@@ -233,6 +260,17 @@ export class SceneManager {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     return frame;
+  }
+
+  /**
+   * Frees the WebGL context immediately while leaving model loading and the
+   * rest of the scene intact; dispose() remains safe to call afterwards.
+   */
+  discard(): void {
+    if (this.rendererReleased) return;
+    this.rendererReleased = true;
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
   }
 
   dispose(): void {
@@ -256,8 +294,7 @@ export class SceneManager {
     });
 
     this.controls?.dispose();
-    this.renderer.dispose();
-    this.renderer.forceContextLoss();
+    this.discard();
     this.scene.clear();
 
     this.isDisposed = true;
@@ -295,12 +332,17 @@ export class SceneManager {
     isPreview?: boolean,
     interactive = false,
   ): THREE.WebGLRenderer {
-    const renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      alpha: true,
-      preserveDrawingBuffer: true,
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: true,
+        preserveDrawingBuffer: true,
+      });
+    } catch (cause) {
+      throw new RendererCreationError(cause, isPreview ? 'preview' : 'render');
+    }
 
     const { width, height, backgroundColor } = isPreview
       ? this.config.preview

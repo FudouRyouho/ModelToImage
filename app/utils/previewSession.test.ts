@@ -267,3 +267,41 @@ void test('releasing all consumers before close retains the package until close'
   session.close();
   assert.equal(disposed, 1);
 });
+
+void test('cancelling a pending load frees GPU resources at once but keeps the package until the load settles', async () => {
+  let resolve!: () => void;
+  let packageDisposed = 0;
+  const events: string[] = [];
+  const session = await createPreviewSession(new Blob(), () =>
+    Promise.resolve({
+      dispose: () => {
+        packageDisposed++;
+      },
+    } as ImportedObjPackage),
+  );
+  const cancel = startPreviewConsumer(
+    session,
+    () => ({
+      load: () =>
+        new Promise<void>((done) => {
+          resolve = done;
+        }),
+      discard: () => {
+        events.push('discard');
+      },
+      dispose: () => {
+        events.push('dispose');
+      },
+    }),
+    { ready: () => events.push('ready'), error: () => events.push('error') },
+  );
+  cancel();
+  cancel();
+  session.close();
+  assert.deepEqual(events, ['discard']);
+  assert.equal(packageDisposed, 0);
+  resolve();
+  await new Promise((done) => setTimeout(done, 0));
+  assert.deepEqual(events, ['discard', 'dispose']);
+  assert.equal(packageDisposed, 1);
+});

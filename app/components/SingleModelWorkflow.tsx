@@ -11,6 +11,10 @@ import {
   type PreviewStatus,
 } from '~/utils/previewSession';
 import type { RenderModelJobResult } from '~/utils/renderModelJob';
+import {
+  RENDER_RENDERER_MESSAGE,
+  RendererCreationError,
+} from '~/utils/SceneManager';
 import Settings from './Layout/Settings/Settings';
 import { ModelProcessor } from './ModelProcessor';
 import { ModelPreview, type ModelPreviewHandle } from './ModelPreview';
@@ -29,7 +33,11 @@ export default function SingleModelWorkflow() {
     preview: null,
     render: null,
   });
+  const [rendererFailed, setRendererFailed] = useState(false);
   const error = errors.preview ?? errors.render;
+  const previewFailedInRenderer = !!errors.preview && rendererFailed;
+  const renderFailedInRenderer =
+    !errors.preview && errors.render === RENDER_RENDERER_MESSAGE;
   const [result, setResult] = useState<RenderModelJobResult | null>(null);
   const [mode, setMode] = useState<'gif' | 'model'>('model');
   const [job, setJob] = useState<{
@@ -81,6 +89,9 @@ export default function SingleModelWorkflow() {
   );
   const onProgress = useCallback((next: string) => setStage(next), []);
   const onPreviewError = useCallback((cause: unknown) => {
+    setRendererFailed(
+      cause instanceof RendererCreationError && cause.target === 'preview',
+    );
     setPreviewStatus('error');
     updateErrors({
       type: 'preview-error',
@@ -91,6 +102,7 @@ export default function SingleModelWorkflow() {
     setPreviewStatus('loading');
   }, []);
   const onPreviewReady = useCallback(() => {
+    setRendererFailed(false);
     setPreviewStatus('ready');
     updateErrors({ type: 'preview-ready' });
   }, []);
@@ -256,11 +268,15 @@ export default function SingleModelWorkflow() {
               </button>
             </div>
             <span className="mti-tag">
-              {previewStatusLabel(
-                error ? 'error' : previewStatus,
-                busy,
-                !!result,
-              )}
+              {previewFailedInRenderer && !busy
+                ? 'Preview unavailable'
+                : renderFailedInRenderer && !busy
+                  ? 'Generation failed'
+                  : previewStatusLabel(
+                      error ? 'error' : previewStatus,
+                      busy,
+                      !!result,
+                    )}
             </span>
           </div>
           <div className="mti-stage">
@@ -291,7 +307,13 @@ export default function SingleModelWorkflow() {
             )}
             {error && (
               <div className="mti-alert" role="alert">
-                <h2>Unable to process ZIP</h2>
+                <h2>
+                  {previewFailedInRenderer
+                    ? 'Unable to start preview'
+                    : renderFailedInRenderer
+                      ? 'Unable to generate files'
+                      : 'Unable to process ZIP'}
+                </h2>
                 <p>{error}</p>
               </div>
             )}

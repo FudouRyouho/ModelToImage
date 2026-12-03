@@ -639,6 +639,211 @@ try {
     'revoked textured package URLs are no longer usable',
     `Promise.all(window.trace.created.map(async entry => { try { await window.fetchReal(entry.url); return false; } catch { return true; } })).then(values => values.every(Boolean))`,
   );
+
+  // Preview lifecycle: camera edits while the preview load is pending and
+  // after it is ready must rebuild the preview without losing the WebGL
+  // context of the canvas it renders into.
+  await mountFixture();
+  await evaluate(`(() => {
+    window.previewErrors = [];
+    const original = console.error.bind(console);
+    console.error = (...args) => { window.previewErrors.push(args.map(String).join(' ')); original(...args); };
+    window.addEventListener('error', event => window.previewErrors.push(String(event.message)));
+    window.editCamera = value => {
+      const camera = [...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Camera'));
+      camera.open = true;
+      const input = camera.querySelectorAll('input[type=number]')[1];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value));
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+  })()`);
+  const previewHealthy = `(() => { const canvas = document.querySelector('canvas[aria-label="Interactive model preview"]'); const gl = canvas?.getContext('webgl2'); return !!gl && !gl.isContextLost() && !window.previewErrors.some(message => /WebGLRenderer|precision|context/i.test(message)) && !document.querySelector('[role=alert]') && document.querySelector('.mti-view-head .mti-tag').textContent.includes('ready'); })()`;
+  await evaluate('window.trace.hold = true');
+  await upload(valid);
+  await wait('window.trace.pending.length >= 1', 'preview load held');
+  await evaluate('window.editCamera(11)');
+  await delay(300);
+  await evaluate('window.editCamera(12)');
+  await delay(300);
+  await evaluate(
+    'window.trace.hold = false; while (window.trace.pending.length) window.trace.pending.shift()()',
+  );
+  await wait(
+    "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
+    'preview ready after edits during load',
+  );
+  await delay(500);
+  await check(
+    `camera edits while preview load pending; state: ${await evaluate(`JSON.stringify({errors: window.previewErrors, alert: document.querySelector('[role=alert]')?.innerText, tag: document.querySelector('.mti-view-head .mti-tag')?.textContent, lost: document.querySelector('canvas[aria-label=\\"Interactive model preview\\"]')?.getContext('webgl2')?.isContextLost()})`)}`,
+    previewHealthy,
+  );
+  await evaluate('window.editCamera(13)');
+  await delay(1000);
+  await wait(
+    "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
+    'preview ready after edit',
+  );
+  await evaluate('window.editCamera(14)');
+  await delay(1000);
+  await check(
+    `camera edits after preview ready; state: ${await evaluate(`JSON.stringify({errors: window.previewErrors, alert: document.querySelector('[role=alert]')?.innerText, tag: document.querySelector('.mti-view-head .mti-tag')?.textContent, lost: document.querySelector('canvas[aria-label=\\"Interactive model preview\\"]')?.getContext('webgl2')?.isContextLost()})`)}`,
+    previewHealthy,
+  );
+  await check(
+    'edited preview was not left with stale error or results',
+    "!document.querySelector('.mti-results') && !document.querySelector('[role=alert]')",
+  );
+  // Focus: a focused preview keeps focus across the config remount, while an
+  // edited settings field keeps the focus it already had.
+  await evaluate(
+    `document.querySelector('canvas[aria-label="Interactive model preview"]').focus()`,
+  );
+  await check(
+    'preview canvas focused before edit',
+    `document.activeElement === document.querySelector('canvas[aria-label="Interactive model preview"]')`,
+  );
+  await evaluate('window.editCamera(15)');
+  await delay(1000);
+  await check(
+    'preview keeps focus across config remount',
+    `document.activeElement === document.querySelector('canvas[aria-label="Interactive model preview"]') && ${previewHealthy}`,
+  );
+  await evaluate(
+    `window.editedField = [...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Camera')).querySelectorAll('input[type=number]')[1]; window.editedField.focus(); window.editCamera(16)`,
+  );
+  await delay(1000);
+  await check(
+    'edited field keeps focus, preview does not steal it',
+    `document.activeElement === window.editedField`,
+  );
+  await check(
+    'no renderer errors before injected render failure',
+    '!window.previewErrors.some(message => /WebGLRenderer|precision/i.test(message))',
+  );
+  // A renderer failure in the separate render path must not be labelled as a
+  // preview failure.
+  await evaluate(`(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    window.restoreGetContext = () => { HTMLCanvasElement.prototype.getContext = getContext; };
+    HTMLCanvasElement.prototype.getContext = function (...args) {
+      return this.getAttribute('aria-label') === 'Model render' ? null : getContext.apply(this, args);
+    };
+    document.querySelector('.mti-button--primary').click();
+  })()`);
+  await wait(
+    "!!document.querySelector('[role=alert]')",
+    'render renderer failure alert',
+    60000,
+  );
+  await evaluate('window.restoreGetContext(); window.previewErrors.length = 0');
+  await check(
+    'render renderer failure is labelled as generation, not preview or ZIP',
+    `(() => { const alert = document.querySelector('[role=alert]'); return alert.querySelector('h2').textContent === 'Unable to generate files' && !/preview/i.test(alert.textContent.replace('Unable to generate files', '')) && document.querySelector('.mti-view-head .mti-tag').textContent === 'Generation failed'; })()`,
+  );
+  await check(
+    'preview survives a render renderer failure',
+    `(() => { const gl = document.querySelector('canvas[aria-label="Interactive model preview"]').getContext('webgl2'); return !!gl && !gl.isContextLost(); })()`,
+  );
+  await evaluate('window.fixtureRoot.unmount()');
+  await check(
+    'preview unmount after edits raises no renderer error',
+    '!window.previewErrors.some(message => /WebGLRenderer|precision/i.test(message))',
+  );
+
+  // Burst of config edits while the preview load is held: every superseded
+  // renderer must release its WebGL context once its load settles, package
+  // URLs must stay usable until then, and none may be revoked early.
+  await mountFixture();
+  await evaluate(`(() => {
+    window.glCanvases = [];
+    window.glEvents = [];
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      const gl = getContext.call(this, type, ...args);
+      if (gl && /webgl/.test(type) && !window.glCanvases.includes(this)) {
+        window.glCanvases.push(this);
+        this.addEventListener('webglcontextlost', () => window.glEvents.push('lost:' + window.glCanvases.indexOf(this) + ':' + this.isConnected));
+        this.addEventListener('webglcontextrestored', () => window.glEvents.push('restored:' + window.glCanvases.indexOf(this) + ':' + this.isConnected));
+      }
+      return gl;
+    };
+    window.editCamera = value => {
+      const camera = [...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Camera'));
+      camera.open = true;
+      const input = camera.querySelectorAll('input[type=number]')[1];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value));
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    window.liveContexts = () => window.glCanvases.filter(canvas => {
+      const gl = canvas.getContext('webgl2');
+      return !!gl && !gl.isContextLost();
+    }).length;
+    window.liveDetached = () => window.glCanvases.filter(canvas => {
+      if (canvas.isConnected) return false;
+      const gl = canvas.getContext('webgl2');
+      return !!gl && !gl.isContextLost();
+    }).length;
+  })()`);
+  await evaluate('window.trace.hold = true');
+  await upload(valid);
+  await wait('window.trace.pending.length >= 1', 'burst preview load held');
+  let peakContexts = 0;
+  for (let i = 0; i < 25; i++) {
+    await evaluate(`window.editCamera(${20 + i})`);
+    await delay(40);
+    peakContexts = Math.max(
+      peakContexts,
+      await evaluate('window.liveContexts()'),
+    );
+  }
+  assert.ok(
+    peakContexts <= 3,
+    `superseded held loads must not accumulate WebGL contexts (peak ${peakContexts})`,
+  );
+  assert.equal(
+    await evaluate('window.trace.revoked.length'),
+    0,
+    'no package URL revoked while loads are held',
+  );
+  await check(
+    'package URLs usable while superseded loads are held',
+    `Promise.all(window.trace.created.map(async entry => { try { return (await window.fetchReal(entry.url)).ok; } catch { return false; } })).then(values => values.length > 0 && values.every(Boolean))`,
+  );
+  await evaluate(
+    'window.trace.hold = false; while (window.trace.pending.length) window.trace.pending.shift()()',
+  );
+  await wait(
+    "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
+    'preview ready after edit burst',
+  );
+  await delay(2000);
+  const burst = await evaluate(
+    `JSON.stringify({canvases: window.glCanvases.length, liveDetached: window.liveDetached(), events: window.glEvents.filter(e => e.startsWith('restored')), lostBeforeDispose: window.glEvents.filter(e => e.startsWith('lost') && e.endsWith('true')).length, alert: document.querySelector('[role=alert]')?.innerText ?? null, revoked: window.trace.revoked.length})`,
+  );
+  console.log(`burst state ${burst}`);
+  assert.equal(
+    JSON.parse(burst).liveDetached,
+    0,
+    `superseded canvases keep live WebGL contexts: ${burst}`,
+  );
+  assert.equal(JSON.parse(burst).alert, null, `no alert: ${burst}`);
+  assert.equal(
+    JSON.parse(burst).revoked,
+    0,
+    `package retained while preview is active: ${burst}`,
+  );
+  await evaluate('window.fixtureRoot.unmount()');
+  await wait(
+    'window.trace.created.every(entry => window.trace.revoked.includes(entry.url))',
+    'package URLs revoked after unmount',
+  );
+  await wait(
+    'window.liveDetached() === 0',
+    'all contexts released after unmount',
+  );
+  console.log(
+    'PASS edit burst releases superseded renderers and keeps URLs until settled',
+  );
 } finally {
   socket?.close();
   if (browser) {

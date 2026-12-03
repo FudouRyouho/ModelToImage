@@ -1,4 +1,10 @@
-import { useEffect, useImperativeHandle, useRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import type { Ref } from 'react';
 import type { customConfig } from '~/config/customConfig';
 import {
@@ -29,9 +35,31 @@ export function ModelPreview({
   onLoading,
   onReady,
 }: ModelPreviewProps) {
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const canvas = useRef<HTMLCanvasElement | null>(null);
+  const hadFocus = useRef(false);
+  const attachCanvas = useCallback((element: HTMLCanvasElement | null) => {
+    canvas.current = element;
+    // Runs just before React removes the replaced canvas from the DOM.
+    return () => {
+      hadFocus.current = !!element && document.activeElement === element;
+    };
+  }, []);
+  // A canvas whose WebGL context was force-lost cannot create a new renderer,
+  // so every session/config pair renders into its own freshly mounted canvas.
+  const [surface, setSurface] = useState({ session, config, id: 0 });
+  let surfaceId = surface.id;
+  if (surface.session !== session || surface.config !== config) {
+    surfaceId++;
+    setSurface({ session, config, id: surfaceId });
+  }
   const sceneRef = useRef<SceneManager | null>(null);
   const callbacks = useRef({ onError, onLoading, onReady });
+  useEffect(() => {
+    // Restore focus only if the replaced canvas held it, never from a field.
+    if (!hadFocus.current) return;
+    hadFocus.current = false;
+    canvas.current?.focus();
+  }, [surfaceId]);
   useEffect(() => {
     callbacks.current = { onError, onLoading, onReady };
   }, [onError, onLoading, onReady]);
@@ -64,6 +92,7 @@ export function ModelPreview({
                 session.imported.model,
                 session.imported.createLoadingManager,
               ),
+            discard: () => manager.discard(),
             dispose: () => manager.dispose(),
           };
         },
@@ -101,7 +130,8 @@ export function ModelPreview({
 
   return (
     <canvas
-      ref={canvas}
+      key={surfaceId}
+      ref={attachCanvas}
       tabIndex={0}
       aria-label="Interactive model preview"
       onKeyDown={(event) => {
