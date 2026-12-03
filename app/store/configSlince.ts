@@ -196,6 +196,10 @@ const sanitizeNumbers = (config: ConfigState): ConfigState => {
         config.output.quality,
         d.output.quality,
       ),
+      transparentBackground:
+        typeof config.output.transparentBackground === 'boolean'
+          ? config.output.transparentBackground
+          : d.output.transparentBackground,
     },
   };
 };
@@ -366,6 +370,10 @@ const configSlice = createSlice({
         next.quality,
         state.output.quality,
       );
+      next.transparentBackground =
+        typeof next.transparentBackground === 'boolean'
+          ? next.transparentBackground
+          : state.output.transparentBackground;
       state.output = next;
       saveConfig(state);
     },

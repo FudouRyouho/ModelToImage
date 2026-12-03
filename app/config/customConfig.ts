@@ -59,6 +59,8 @@ export interface customConfig {
     height: number;
     quality: number;
     backgroundColor: number;
+    // true keeps the final PNG transparent; the GIF is always opaque.
+    transparentBackground: boolean;
   };
   debug: 'complete' | 'none' | 'normal';
 }
@@ -115,6 +117,7 @@ export const defaultConfig: customConfig = {
     height: 512,
     quality: 10,
     backgroundColor: 0x000000,
+    transparentBackground: false,
   },
   debug: 'none',
 };

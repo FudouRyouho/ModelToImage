@@ -250,3 +250,61 @@ void test('a stored v2 aspect override survives load and clamps when out of rang
   );
   assert.equal(wild.mod.default(undefined, { type: 'init' }).camera.aspect, 4);
 });
+
+void test('transparentBackground defaults to false and old stored configs gain it without a rewrite', async () => {
+  assert.equal(defaultConfig.output.transparentBackground, false);
+  const legacyOutput: Record<string, unknown> = { ...defaultConfig.output };
+  delete legacyOutput.transparentBackground;
+  const raw = JSON.stringify({ ...defaultConfig, output: legacyOutput });
+  const { mod, store } = await loadSlice(raw);
+  const state = mod.default(undefined, { type: 'init' });
+  assert.equal(state.output.transparentBackground, false);
+  assert.equal(state.output.width, defaultConfig.output.width);
+  assert.equal(store.get('appConfig'), raw);
+});
+
+void test('a stored boolean survives load and non-boolean values fall back to false', async () => {
+  const stored = (value: unknown) =>
+    JSON.stringify({
+      ...defaultConfig,
+      output: { ...defaultConfig.output, transparentBackground: value },
+    });
+  const load = async (value: unknown) =>
+    (await loadSlice(stored(value))).mod.default(undefined, { type: 'init' });
+  assert.equal((await load(true)).output.transparentBackground, true);
+  for (const bad of ['true', 1, null, {}])
+    assert.equal((await load(bad)).output.transparentBackground, false);
+});
+
+void test('updateOutput toggles transparentBackground, persists it and ignores non-booleans', async () => {
+  const { mod, store } = await loadSlice();
+  let state = mod.default(undefined, { type: 'init' });
+  state = mod.default(state, mod.updateOutput({ transparentBackground: true }));
+  assert.equal(state.output.transparentBackground, true);
+  assert.equal(
+    (JSON.parse(store.get('appConfig')!) as typeof defaultConfig).output
+      .transparentBackground,
+    true,
+  );
+  const bad = { transparentBackground: 'no' } as unknown as Parameters<
+    typeof mod.updateOutput
+  >[0];
+  state = mod.default(state, mod.updateOutput(bad));
+  assert.equal(state.output.transparentBackground, true);
+  assert.equal(state.output.width, defaultConfig.output.width);
+  assert.equal(
+    mod.selectOutput({ config: state } as never).transparentBackground,
+    true,
+  );
+});
+
+void test('resetOption restores transparentBackground to false', async () => {
+  const { mod } = await loadSlice();
+  let state = mod.default(undefined, { type: 'init' });
+  state = mod.default(state, mod.updateOutput({ transparentBackground: true }));
+  state = mod.default(
+    state,
+    mod.resetOption({ path: 'output.transparentBackground' }),
+  );
+  assert.equal(state.output.transparentBackground, false);
+});
