@@ -16,6 +16,7 @@ import {
   RENDER_RENDERER_MESSAGE,
   RendererCreationError,
 } from '~/utils/SceneManager';
+import { findRangeError } from '~/config/configRanges';
 import Settings from './Layout/Settings/Settings';
 import { ModelProcessor } from './ModelProcessor';
 import { ModelPreview, type ModelPreviewHandle } from './ModelPreview';
@@ -129,6 +130,11 @@ export default function SingleModelWorkflow() {
             'Use at least 2 whole frames, positive FPS and positive whole output dimensions.',
         }),
       );
+      return;
+    }
+    const rangeError = findRangeError(config);
+    if (rangeError) {
+      dispatch(addNotification({ type: 'error', message: rangeError }));
       return;
     }
     setResult(null);

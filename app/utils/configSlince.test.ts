@@ -130,3 +130,20 @@ void test('malformed persisted colors fall back per field and keep the rest', as
   assert.equal(state.camera.fov, 41);
   assert.equal(store.get('appConfig'), raw);
 });
+
+void test('updateConfig never persists out-of-range numbers', async () => {
+  const { mod, store } = await loadSlice();
+  const state = mod.default(undefined, { type: 'init' });
+  mod.default(
+    state,
+    mod.updateConfig({
+      camera: { ...defaultConfig.camera, fov: 500 },
+      output: { ...defaultConfig.output, width: 99999, quality: 80 },
+    }),
+  );
+  const written = JSON.parse(store.get('appConfig')!) as typeof defaultConfig;
+  assert.equal(written.camera.fov, 120);
+  assert.equal(written.output.width, 2048);
+  assert.equal(written.output.quality, 30);
+  assert.equal(written.version, defaultConfig.version);
+});

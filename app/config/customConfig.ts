@@ -1,5 +1,9 @@
 import type { ColorRepresentation } from 'three';
+// Bump when the persisted shape changes and add a migration in configSlince.
+export const CONFIG_VERSION = 1;
+
 export interface customConfig {
+  version: number;
   camera: {
     fov: number;
     position: { x: number; y: number; z: number };
@@ -73,6 +77,7 @@ export interface customConfig {
 }
 
 export const defaultConfig: customConfig = {
+  version: CONFIG_VERSION,
   camera: {
     fov: 75,
     position: { x: 0, y: 45, z: 0 },
