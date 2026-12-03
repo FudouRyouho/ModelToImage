@@ -252,6 +252,25 @@ try {
     `!document.querySelector('[role=alert]')`,
     'reset notification dismissed',
   );
+  const numberInputByLabel = (label, index = 0) =>
+    `[...document.querySelectorAll('.mti-settings input[type=number]')].filter(input => [...input.labels].some(l => l.textContent.trim() === ${JSON.stringify(label)}))[${index}]`;
+  const typeAndBlur = (label, index, text) =>
+    evaluate(
+      `(() => { const input = ${numberInputByLabel(label, index)}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(text)}); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); })()`,
+    );
+  for (const [name, label, index, typed, expected] of [
+    ['ambient intensity clamps on blur', 'Intensity', 0, '10', '3'],
+    ['directional intensity clamps on blur', 'Intensity', 1, '99', '5'],
+    ['FPS clamps on blur', 'FPS', 0, '500', '60'],
+    ['FPS clamps low values on blur', 'FPS', 0, '0', '1'],
+  ]) {
+    await typeAndBlur(label, index, typed);
+    await wait(
+      `${numberInputByLabel(label, index)}.value === ${JSON.stringify(expected)}`,
+      name,
+    );
+    console.log(`PASS ${name}`);
+  }
   await evaluate(
     `(() => { const input = document.querySelectorAll('.mti-settings details')[0].querySelectorAll('input[type=number]')[1]; window.vectorOriginal = input.value; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '12'); input.dispatchEvent(new Event('input', {bubbles:true})); })()`,
   );

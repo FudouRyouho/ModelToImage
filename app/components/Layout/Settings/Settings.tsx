@@ -18,6 +18,11 @@ import {
   updateOutput,
   updatePreview,
 } from '~/store/configSlince';
+import {
+  CONFIG_RANGES,
+  gifQualityFromUi,
+  gifQualityToUi,
+} from '~/config/configRanges';
 import type { RootState } from '~/store/store';
 import NumberInput from './Components/NumberInput';
 import ColorInput from './Components/ColorInput';
@@ -38,8 +43,7 @@ const Settings: React.FC = () => {
           value={config.camera.fov}
           onChange={(value) => dispatch(updateCameraFov(value))}
           onReset={() => dispatch(resetOption({ path: 'camera.fov' }))}
-          min={1}
-          max={180}
+          range={CONFIG_RANGES.fov}
           notifyOnReset={{
             type: 'success',
             message: 'Camera FOV has been reset to default value',
@@ -120,9 +124,7 @@ const Settings: React.FC = () => {
             onReset={() =>
               dispatch(resetOption({ path: 'lighting.ambient.intensity' }))
             }
-            min={0}
-            max={10}
-            step={0.1}
+            range={CONFIG_RANGES.ambientIntensity}
             notifyOnReset={{
               type: 'success',
               message:
@@ -154,9 +156,7 @@ const Settings: React.FC = () => {
             onReset={() =>
               dispatch(resetOption({ path: 'lighting.directional.intensity' }))
             }
-            min={0}
-            max={10}
-            step={0.1}
+            range={CONFIG_RANGES.directionalIntensity}
             notifyOnReset={{
               type: 'success',
               message:
@@ -184,7 +184,7 @@ const Settings: React.FC = () => {
           onReset={() =>
             dispatch(resetOption({ path: 'animation.totalFrames' }))
           }
-          min={2}
+          range={CONFIG_RANGES.totalFrames}
           notifyOnReset={{
             type: 'success',
             message: 'Animation Frames has been reset to default value',
@@ -196,7 +196,7 @@ const Settings: React.FC = () => {
           value={config.animation.fps}
           onChange={(value) => dispatch(updateAnimation({ fps: value }))}
           onReset={() => dispatch(resetOption({ path: 'animation.fps' }))}
-          min={1}
+          range={CONFIG_RANGES.fps}
           notifyOnReset={{
             type: 'success',
             message: 'Animation FPS has been reset to default value',
@@ -279,7 +279,7 @@ const Settings: React.FC = () => {
           value={config.output.width}
           onChange={(value) => dispatch(updateOutput({ width: value }))}
           onReset={() => dispatch(resetOption({ path: 'output.width' }))}
-          min={1}
+          range={CONFIG_RANGES.outputSize}
           notifyOnReset={{
             type: 'success',
             message: 'Output width has been reset to default value',
@@ -291,7 +291,7 @@ const Settings: React.FC = () => {
           value={config.output.height}
           onChange={(value) => dispatch(updateOutput({ height: value }))}
           onReset={() => dispatch(resetOption({ path: 'output.height' }))}
-          min={1}
+          range={CONFIG_RANGES.outputSize}
           notifyOnReset={{
             type: 'success',
             message: 'Output Height has been reset to default value',
@@ -301,12 +301,13 @@ const Settings: React.FC = () => {
         <p>PNG + GIF are generated on every run.</p>
 
         <NumberInput
-          label="Quality"
-          value={config.output.quality}
-          onChange={(value) => dispatch(updateOutput({ quality: value }))}
+          label="Quality (higher is better)"
+          value={gifQualityToUi(config.output.quality)}
+          onChange={(value) =>
+            dispatch(updateOutput({ quality: gifQualityFromUi(value) }))
+          }
           onReset={() => dispatch(resetOption({ path: 'output.quality' }))}
-          min={1}
-          max={100}
+          range={CONFIG_RANGES.gifQuality}
           notifyOnReset={{
             type: 'success',
             message: 'Output quality has been reset to default value',
