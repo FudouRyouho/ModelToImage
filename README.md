@@ -37,10 +37,12 @@ Abrí la URL que muestra Vite y seguí el flujo descrito a continuación.
 
 ## Uso
 
-1. Elegí **Choose ZIP** o el selector de **Model ZIP**. El modelo se carga para una vista previa local, sin generar todavía el GIF.
+1. Elegí **Choose ZIP** o el selector de **Model ZIP** en la pestaña **Input**. El modelo se carga para una vista previa local, sin generar todavía el GIF.
 2. En el visor **Model**, arrastrá para orbitar y usá la rueda para acercar o alejar. También podés enfocar el visor y usar las flechas para orbitar y `+`, `=` o `-` para el zoom; los botones `+` y `−` ofrecen otra forma de controlar el zoom.
 3. Si hace falta, ajustá **Render settings** y elegí **Generate PNG + GIF**. Mantené la pestaña abierta hasta que termine el procesamiento. Durante el trabajo se muestra el estado y no se puede seleccionar otro ZIP ni cambiar los ajustes.
-4. Al terminar, usá **GIF preview** para ver el GIF generado en el mismo visor o **Model** para volver al modelo. La vista del GIF no está disponible durante la generación ni antes de que existan resultados. Descargá ambos archivos con **Download PNG** y **Download GIF**.
+4. Al terminar, usá **GIF preview** para ver el GIF generado en el mismo visor o **Model** para volver al modelo. La vista del GIF no está disponible durante la generación ni antes de que existan resultados. Abrí **Output** y descargá ambos archivos con **Download PNG** y **Download GIF**.
+
+El panel **Scene** reserva el espacio para la jerarquía del modelo; esa función todavía no está disponible.
 
 Si ocurre un error, la interfaz muestra el mensaje correspondiente. Una vez terminado el trabajo, podés seleccionar otro ZIP: el visor vuelve a **Model** y se borran los resultados anteriores. Iniciar otra generación también descarta los resultados anteriores; descargalos antes.
 
