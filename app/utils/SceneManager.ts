@@ -6,6 +6,7 @@ import type { ModelInfo } from '../types/models';
 import { resolveProjectionAspect } from '~/config/configRanges';
 import { computeOutputGate } from '~/utils/outputGate';
 import { buildModelRig } from '~/utils/modelRig';
+import { applyClearState, resolveClearState } from '~/utils/sceneBackground';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 export const PREVIEW_RENDERER_MESSAGE =
@@ -428,6 +429,13 @@ export class SceneManager {
     if (newConfig.output && !this.controls) {
       this.updateRenderer();
     }
+    if (
+      (newConfig.scene || newConfig.output) &&
+      !this.isDisposed &&
+      !this.rendererReleased
+    ) {
+      applyClearState(this.renderer, resolveClearState(this.config));
+    }
   }
 
   // The preview keeps the camera pose but widens its vertical FOV so the whole
@@ -480,9 +488,9 @@ export class SceneManager {
       throw new RendererCreationError(cause, isPreview ? 'preview' : 'render');
     }
 
-    const { width, height, backgroundColor } = this.config.output;
+    const { width, height } = this.config.output;
     renderer.setSize(width, height, !interactive);
-    renderer.setClearColor(backgroundColor, 0);
+    applyClearState(renderer, resolveClearState(this.config));
 
     //renderer.shadowMap.enabled = true;
     //renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -516,10 +524,8 @@ export class SceneManager {
   }
 
   private setupEnvironment(): void {
-    if (this.config.scene?.background) {
-      //this.scene.background = new THREE.Color(this.config.scene.background);
-    }
-
+    // The background is the renderer clear color (see sceneBackground.ts), not
+    // scene.background, so it can be transparent and updated incrementally.
     //if (this.config.scene?.fog) {
     //  this.scene.fog = new THREE.Fog(
     //    this.config.scene.fog.color,
@@ -592,8 +598,7 @@ export class SceneManager {
   }
 
   private updateRenderer(): void {
-    const { width, height, backgroundColor } = this.config.output;
+    const { width, height } = this.config.output;
     this.renderer.setSize(width, height);
-    this.renderer.setClearColor(backgroundColor, 0);
   }
 }

@@ -171,6 +171,9 @@ export function ModelPreview({
         ref={attachCanvas}
         tabIndex={0}
         aria-label="Interactive model preview"
+        data-transparent={
+          config.output.transparentBackground ? 'true' : 'false'
+        }
         onKeyDown={(event) => {
           const directions: Record<string, [number, number]> = {
             ArrowLeft: [-0.1, 0],

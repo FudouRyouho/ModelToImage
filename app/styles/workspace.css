@@ -178,6 +178,26 @@
   width: 100%;
   height: 100%;
 }
+/* Checkerboard shows through the cleared (alpha 0) canvas; CSS only. */
+.mti-preview canvas[data-transparent='true'] {
+  background-color: var(--mti-gray-200);
+  background-image:
+    linear-gradient(45deg, var(--mti-gray-400) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--mti-gray-400) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--mti-gray-400) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--mti-gray-400) 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+}
+.mti-settings-helper {
+  margin: 0;
+  font-size: var(--mti-font-size-sm);
+  opacity: 0.8;
+}
 /*
  * The wrapper adds a solid black outer edge; the blended child is the white
  * "negative" line, and the inner edge keeps it visible on mid-gray. Blending
