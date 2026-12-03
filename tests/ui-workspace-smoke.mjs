@@ -222,10 +222,49 @@ try {
   await check(
     'vector labels include group and axis',
     `(() => {
-    const camera = [...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Camera'));
-    const inputs = [...camera.querySelectorAll('input[type=number]')].slice(1, 4);
-    return inputs.every((input, i) => [...input.labels].some(label => label.textContent.trim() === 'Position ' + 'XYZ'[i]));
+    const model = [...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Model'));
+    const inputs = [...model.querySelectorAll('input[type=number]')].slice(0, 3);
+    return inputs.length === 3 && inputs.every((input, i) => [...input.labels].some(label => label.textContent.trim() === 'Position ' + 'XYZ'[i]));
   })()`,
+  );
+  const sectionByName = (name) =>
+    `[...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes(${JSON.stringify(name)}))`;
+  const labelsOf = (name) =>
+    `[...${sectionByName(name)}.querySelectorAll('label')].map(l => l.textContent.trim())`;
+  await check(
+    'removed controls are gone from the inspector',
+    `(() => {
+    const model = ${labelsOf('Model')};
+    const camera = ${labelsOf('Camera')};
+    const scene = ${labelsOf('Scene')};
+    return !${sectionByName('Preview')} && !/Fog/i.test(document.querySelector('.mti-settings').innerText) && !scene.some(l => /Fog/i.test(l)) && !model.some(l => l.startsWith('Scale')) && model.includes('Default Size') && !camera.some(l => l.startsWith('Position')) && camera.includes('FOV');
+  })()`,
+  );
+  const aspectControls = `(() => { const camera = ${sectionByName('Camera')}; const byLabel = (selector, text) => [...camera.querySelectorAll(selector)].find(i => [...i.labels].some(l => l.textContent.trim() === text)); return { box: byLabel('input[type=checkbox]', 'Match output aspect'), field: byLabel('input[type=number]', 'Aspect'), reset: camera.querySelector('button[aria-label="Reset Aspect"]') }; })()`;
+  await check(
+    'aspect is automatic by default with the field disabled',
+    `(() => { const { box, field } = ${aspectControls}; return !!box && box.checked && !!field && field.disabled; })()`,
+  );
+  await evaluate(`${aspectControls}.box.click()`);
+  await check(
+    'unchecking Match output aspect enables the field seeded with the output ratio',
+    `(() => { const { box, field } = ${aspectControls}; return !box.checked && !field.disabled && field.value === '1'; })()`,
+  );
+  await evaluate(`${aspectControls}.reset.click()`);
+  await check(
+    'aspect reset restores automatic matching',
+    `(() => { const { box, field } = ${aspectControls}; return box.checked && field.disabled; })()`,
+  );
+  await wait(
+    `!!document.querySelector('[role=alert] button[aria-label="Cerrar"]')`,
+    'aspect reset notification',
+  );
+  await evaluate(
+    `document.querySelector('[role=alert] button[aria-label="Cerrar"]').click()`,
+  );
+  await wait(
+    `!document.querySelector('[role=alert]')`,
+    'aspect reset notification dismissed',
   );
   await evaluate(
     `(() => { const input = document.querySelector('.mti-settings input[type=number]'); window.originalSetting = input.value; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '80'); input.dispatchEvent(new Event('input', { bubbles: true })); })()`,
@@ -272,18 +311,18 @@ try {
     console.log(`PASS ${name}`);
   }
   await evaluate(
-    `(() => { const input = document.querySelectorAll('.mti-settings details')[0].querySelectorAll('input[type=number]')[1]; window.vectorOriginal = input.value; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '12'); input.dispatchEvent(new Event('input', {bubbles:true})); })()`,
+    `(() => { const input = [...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Model')).querySelectorAll('input[type=number]')[0]; window.vectorOriginal = input.value; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '12'); input.dispatchEvent(new Event('input', {bubbles:true})); })()`,
   );
   await check(
     'vector input updates',
-    `document.querySelectorAll('.mti-settings details')[0].querySelectorAll('input[type=number]')[1].value === '12'`,
+    `[...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Model')).querySelectorAll('input[type=number]')[0].value === '12'`,
   );
   await evaluate(
-    `document.querySelectorAll('.mti-settings details')[0].querySelectorAll('input[type=number]')[1].nextElementSibling.click()`,
+    `[...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Model')).querySelectorAll('input[type=number]')[0].nextElementSibling.click()`,
   );
   await check(
     'vector axis reset restores value',
-    `document.querySelectorAll('.mti-settings details')[0].querySelectorAll('input[type=number]')[1].value === window.vectorOriginal`,
+    `[...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Model')).querySelectorAll('input[type=number]')[0].value === window.vectorOriginal`,
   );
   await evaluate(
     `(() => { const input = document.querySelector('.mti-settings input[type=color]'); window.colorOriginal = input.value; const next = input.value === '#123456' ? '#654321' : '#123456'; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, next); input.dispatchEvent(new Event('input', {bubbles:true})); input.dispatchEvent(new Event('change', {bubbles:true})); })()`,
@@ -604,6 +643,71 @@ try {
     'replacement resets results and mode',
     "!document.querySelector('.mti-results') && !document.querySelector('.mti-gif') && document.querySelector('.mti-segmented button:first-child').getAttribute('aria-pressed') === 'true'",
   );
+  // Portrait output: the final render must frame the model for the output
+  // aspect (alpha bounding box stays inside the canvas with a margin).
+  await typeAndBlur('Height', 0, '1024');
+  await wait(
+    `${numberInputByLabel('Height', 0)}.value === '1024'`,
+    'portrait output height applied',
+  );
+  await wait(
+    "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
+    'preview ready for portrait output',
+  );
+  await evaluate("document.querySelector('.mti-button--primary').click()");
+  await wait(
+    `!!document.querySelector('a[download$=".png"]')`,
+    'portrait generation completion',
+    120000,
+  );
+  assert.ok(
+    await evaluate(`!!document.querySelector('a[download$=".png"]')`),
+    `portrait generation failed: ${await evaluate("document.querySelector('[role=alert]')?.innerText ?? document.body.innerText.slice(0, 300)")}`,
+  );
+  const portrait = await evaluate(`(async () => {
+    const image = new Image();
+    image.src = document.querySelector('a[download$=".png"]').href;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let minX = Infinity, minY = Infinity, maxX = -1, maxY = -1;
+    for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+      if (data[(y * canvas.width + x) * 4 + 3] > 0) {
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+      }
+    }
+    return JSON.stringify({ width: canvas.width, height: canvas.height, minX, minY, maxX, maxY });
+  })()`);
+  const box = JSON.parse(portrait);
+  assert.deepEqual([box.width, box.height], [512, 1024], 'portrait PNG size');
+  assert.ok(
+    box.maxX >= 0 &&
+      box.minX >= 8 &&
+      box.minY >= 8 &&
+      box.maxX <= box.width - 9 &&
+      box.maxY <= box.height - 9,
+    `portrait model must stay inside the canvas with a margin: ${portrait}`,
+  );
+  console.log(
+    `PASS portrait output keeps the model inside the canvas ${portrait}`,
+  );
+  await evaluate(
+    `document.querySelector('button[aria-label="Reset Height"]') ? [...document.querySelectorAll('.mti-settings button[aria-label="Reset Height"]')].find(b => b.previousElementSibling.value === '1024').click() : 0`,
+  );
+  await wait(
+    `${numberInputByLabel('Height', 0)}.value === '512'`,
+    'output height reset after portrait check',
+  );
+  await upload(valid);
+  await wait(
+    "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
+    'ready after portrait check',
+  );
   // Use a separate document with no pre-existing React root. The real App is
   // mounted once here and explicitly unmounted for lifecycle assertions.
   const mountFixture = async () => {
@@ -766,8 +870,8 @@ try {
     window.editCamera = value => {
       const camera = [...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Camera'));
       camera.open = true;
-      const input = camera.querySelectorAll('input[type=number]')[1];
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value));
+      const input = camera.querySelectorAll('input[type=number]')[0];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value + 30));
       input.dispatchEvent(new Event('input', {bubbles: true}));
     };
   })()`);
@@ -823,7 +927,7 @@ try {
     `document.activeElement === document.querySelector('canvas[aria-label="Interactive model preview"]') && ${previewHealthy}`,
   );
   await evaluate(
-    `window.editedField = [...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Camera')).querySelectorAll('input[type=number]')[1]; window.editedField.focus(); window.editCamera(16)`,
+    `window.editedField = [...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Camera')).querySelectorAll('input[type=number]')[0]; window.editedField.focus(); window.editCamera(16)`,
   );
   await delay(1000);
   await check(
@@ -884,8 +988,8 @@ try {
     window.editCamera = value => {
       const camera = [...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Camera'));
       camera.open = true;
-      const input = camera.querySelectorAll('input[type=number]')[1];
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value));
+      const input = camera.querySelectorAll('input[type=number]')[0];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value + 30));
       input.dispatchEvent(new Event('input', {bubbles: true}));
     };
     window.liveContexts = () => window.glCanvases.filter(canvas => {
@@ -968,5 +1072,10 @@ try {
     });
   }
   await server?.close();
-  await rm(temp, { recursive: true, force: true });
+  await rm(temp, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 200,
+  });
 }

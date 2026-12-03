@@ -109,43 +109,4 @@ export class IMGGenerator {
       };
     });
   }
-  async createPreview(frame: string): Promise<Blob> {
-    return new Promise((resolve, reject) => {
-      if (this.config.debug === 'normal') {
-        console.log('Creating PNG...');
-      }
-
-      const img = new Image();
-      img.src = frame;
-
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-
-        if (ctx) {
-          canvas.width = this.config.preview.width;
-          canvas.height = this.config.preview.height;
-          ctx.drawImage(img, 0, 0);
-
-          canvas.toBlob((blob) => {
-            if (blob) {
-              if (this.config.debug === 'normal') {
-                console.log('PNG creation finished.');
-              }
-              resolve(blob);
-            } else {
-              reject(new Error('Failed to convert to PNG'));
-            }
-          }, 'image/png');
-        } else {
-          reject(new Error('Failed to get canvas context'));
-        }
-      };
-
-      img.onerror = (err) => {
-        console.error('Error creating PNG:', err);
-        reject(normalizeErrorReason(err, 'Unknown error'));
-      };
-    });
-  }
 }

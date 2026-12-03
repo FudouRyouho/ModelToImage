@@ -8,6 +8,7 @@ import {
   gifQualityFromUi,
   gifQualityToUi,
   parseNumberInput,
+  resolveProjectionAspect,
 } from '../config/configRanges';
 
 type Obj = Record<string, unknown>;
@@ -127,7 +128,7 @@ void test('load deep-merges stored values over defaults and keeps legacy keys', 
   const { mod, store } = await loadSlice(raw);
   const s = mod.default(undefined, { type: 'init' }) as unknown as Obj;
   assert.equal(at(s, 'camera.fov'), 50);
-  assert.deepEqual(at(s, 'camera.position'), defaultConfig.camera.position);
+  assert.equal(at(s, 'camera.aspect'), defaultConfig.camera.aspect);
   assert.equal(at(s, 'output.width'), 640);
   assert.equal(at(s, 'output.height'), defaultConfig.output.height);
   assert.equal(at(s, 'output.obsolete'), 'x');
@@ -197,4 +198,42 @@ void test('generation guard helper rejects out-of-range values with a message', 
   const bad3 = clone(base);
   bad3.camera.fov = 130;
   assert.equal(findRangeError(bad3), 'Camera FOV must be between 20 and 120.');
+});
+
+void test('aspect range is 0.25-4 step 0.05 and non-integer', () => {
+  assert.deepEqual(CONFIG_RANGES.aspect, {
+    min: 0.25,
+    max: 4,
+    step: 0.05,
+    integer: false,
+  });
+});
+
+void test('resolveProjectionAspect uses output ratio unless overridden', () => {
+  const base = { output: { width: 800, height: 400 } };
+  assert.equal(
+    resolveProjectionAspect({ ...base, camera: { aspect: null } }),
+    2,
+  );
+  assert.equal(
+    resolveProjectionAspect({ ...base, camera: { aspect: 1.5 } }),
+    1.5,
+  );
+  assert.equal(resolveProjectionAspect(base), 2);
+});
+
+void test('findRangeError rejects an out-of-range aspect override only', () => {
+  const ok = defaultConfig;
+  assert.equal(
+    findRangeError({ ...ok, camera: { ...ok.camera, aspect: null } }),
+    null,
+  );
+  assert.equal(
+    findRangeError({ ...ok, camera: { ...ok.camera, aspect: 2 } }),
+    null,
+  );
+  assert.equal(
+    findRangeError({ ...ok, camera: { ...ok.camera, aspect: 9 } }),
+    'Camera aspect must be between 0.25 and 4.',
+  );
 });
