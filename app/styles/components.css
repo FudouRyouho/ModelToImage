@@ -196,6 +196,31 @@
 .mti-disclosure[open] summary::after {
   transform: rotate(90deg);
 }
+.mti-disclosure summary:hover,
+.mti-disclosure[open] > summary {
+  color: var(--mti-link-color);
+}
+.mti-disclosure summary:active {
+  background: var(--mti-button-background-pressed);
+}
+.mti-button:not(:disabled):hover,
+.mti-legacy-button:not(:disabled):hover,
+.mti-tabs button:hover,
+.mti-segmented button:not(:disabled):not([aria-pressed='true']):hover {
+  color: var(--mti-link-color);
+  background: var(--mti-highlight-hover);
+}
+.mti-button:not(:disabled):active,
+.mti-legacy-button:not(:disabled):active,
+.mti-tabs button:active {
+  color: var(--mti-link-color);
+  background: var(--mti-button-background-pressed);
+}
+.mti-segmented button[aria-pressed='true']:not(:disabled):hover,
+.mti-segmented button[aria-pressed='true']:not(:disabled):active {
+  background: var(--mti-highlight-background-pressed);
+  color: var(--mti-highlight-foreground);
+}
 
 .mti-link {
   color: var(--mti-link-color);
