@@ -19,6 +19,7 @@ import {
   gifQualityFromUi,
   gifQualityToUi,
 } from '~/config/configRanges';
+import { usePrefersReducedMotion } from '~/utils/turntable';
 import type { RootState } from '~/store/store';
 import NumberInput from './Components/NumberInput';
 import ColorInput from './Components/ColorInput';
@@ -31,6 +32,7 @@ import SelectMenu from './Components/SelectMenu';
 const Settings: React.FC = () => {
   const dispatch = useDispatch();
   const config = useSelector((state: RootState) => selectConfig(state));
+  const reducedMotion = usePrefersReducedMotion();
 
   return (
     <div className="mti-settings-list">
@@ -203,27 +205,23 @@ const Settings: React.FC = () => {
           />
         </div>
 
-        <div className="space-y-2">
-          <label
-            htmlFor="animation-auto-rotate"
-            className="block text-sm font-medium"
-          >
-            Auto Rotate
-          </label>
-          <input
-            id="animation-auto-rotate"
-            type="checkbox"
-            checked={config.animation.autoRotate}
-            onChange={() =>
-              dispatch(
-                updateAnimation({
-                  autoRotate: !config.animation.autoRotate,
-                }),
-              )
-            }
-            className="h-4 w-4"
-          />
-        </div>
+        <CheckboxInput
+          label="Auto rotate preview"
+          helper={
+            reducedMotion
+              ? 'Preview only. The GIF always rotates. Your system prefers reduced motion, so the preview stays still.'
+              : 'Preview only. The GIF always rotates.'
+          }
+          checked={config.animation.autoRotate}
+          onChange={(autoRotate) => dispatch(updateAnimation({ autoRotate }))}
+          onReset={() =>
+            dispatch(resetOption({ path: 'animation.autoRotate' }))
+          }
+          notifyOnReset={{
+            type: 'success',
+            message: 'Auto rotate preview has been reset to default value',
+          }}
+        />
       </SettingsCard>
       {/* Model Settings */}
       <SettingsCard label="Model" Icon={Box}>

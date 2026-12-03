@@ -13,6 +13,11 @@ import {
 } from '~/utils/previewSession';
 import { resolveProjectionAspect } from '~/config/configRanges';
 import { computeOutputGate } from '~/utils/outputGate';
+import {
+  TurntableClock,
+  frameAngle,
+  usePrefersReducedMotion,
+} from '~/utils/turntable';
 import { SceneManager, type CameraViewSnapshot } from '~/utils/SceneManager';
 
 const APPROXIMATE_FRAME =
@@ -67,6 +72,11 @@ export function ModelPreview({
     latestConfig.current = config;
     sceneRef.current?.updateConfig(config);
   }, [config]);
+  const reducedMotion = useRef(false);
+  const prefersReducedMotion = usePrefersReducedMotion();
+  useEffect(() => {
+    reducedMotion.current = prefersReducedMotion;
+  }, [prefersReducedMotion]);
   const callbacks = useRef({ onError, onLoading, onReady });
   useEffect(() => {
     // Restore focus only if the replaced canvas held it, never from a field.
@@ -91,6 +101,7 @@ export function ModelPreview({
     let active = true;
     let frame = 0;
     let cancel: (() => void) | undefined;
+    let stopTurntable: (() => void) | undefined;
     let observer: ResizeObserver | undefined;
     void Promise.resolve().then(() => {
       if (!active || !session.isActive() || !canvas.current) return;
@@ -131,8 +142,45 @@ export function ModelPreview({
             });
             observer.observe(element);
             callbacks.current.onReady?.();
+            // Live turntable: only the rig root rotates, never the camera.
+            const clock = new TurntableClock(performance.now());
+            const interact = () => clock.interact(performance.now());
+            const press = () => clock.press();
+            const release = () => clock.release(performance.now());
+            element.addEventListener('pointerdown', press);
+            element.addEventListener('pointerup', release);
+            element.addEventListener('pointercancel', release);
+            element.addEventListener('wheel', interact, { passive: true });
+            element.addEventListener('keydown', interact);
+            stopTurntable = () => {
+              element.removeEventListener('pointerdown', press);
+              element.removeEventListener('pointerup', release);
+              element.removeEventListener('pointercancel', release);
+              element.removeEventListener('wheel', interact);
+              element.removeEventListener('keydown', interact);
+              manager.setTurntableAngle(0, 'y');
+            };
+            let spinning = false;
             const render = () => {
               if (!active || !session.isActive()) return;
+              const { autoRotate, fps, totalFrames, rotationAxis } =
+                latestConfig.current.animation;
+              const now = performance.now();
+              if (autoRotate && !reducedMotion.current) {
+                spinning = true;
+                const index = clock.tick(now, fps, totalFrames);
+                manager.setTurntableAngle(
+                  frameAngle(index, totalFrames),
+                  rotationAxis,
+                );
+              } else {
+                clock.reset(now);
+                if (spinning) {
+                  // Off again: back to angle 0, exactly output frame 0.
+                  spinning = false;
+                  manager.setTurntableAngle(0, rotationAxis);
+                }
+              }
               manager.updateControls();
               manager.render();
               frame = requestAnimationFrame(render);
@@ -146,6 +194,7 @@ export function ModelPreview({
     return () => {
       active = false;
       cancelAnimationFrame(frame);
+      stopTurntable?.();
       observer?.disconnect();
       sceneRef.current = null;
       setViewport(null);

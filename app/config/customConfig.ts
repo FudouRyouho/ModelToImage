@@ -106,7 +106,7 @@ export const defaultConfig: customConfig = {
     totalFrames: 90,
     fps: 30,
     rotationAxis: 'y',
-    autoRotate: true,
+    autoRotate: false,
   },
   model: {
     position: { x: 0, y: 0, z: 0 },

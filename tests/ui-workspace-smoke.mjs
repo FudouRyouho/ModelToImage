@@ -425,14 +425,14 @@ try {
     'color reset notification dismissed',
   );
   await evaluate(
-    `window.checkedBefore = document.querySelector('#animation-auto-rotate').checked; document.querySelector('label[for="animation-auto-rotate"]').click()`,
+    `window.checkedBefore = ([...document.querySelectorAll('.mti-settings input[type=checkbox]')].find(i => [...i.labels].some(l => l.textContent.trim() === 'Auto rotate preview'))).checked; ([...document.querySelectorAll('.mti-settings input[type=checkbox]')].find(i => [...i.labels].some(l => l.textContent.trim() === 'Auto rotate preview'))).labels[0].click()`,
   );
   await check(
     'checkbox label toggles setting',
-    `document.querySelector('#animation-auto-rotate').checked !== window.checkedBefore`,
+    `([...document.querySelectorAll('.mti-settings input[type=checkbox]')].find(i => [...i.labels].some(l => l.textContent.trim() === 'Auto rotate preview'))).checked !== window.checkedBefore`,
   );
   await evaluate(
-    `document.querySelector('label[for="animation-auto-rotate"]').click()`,
+    `([...document.querySelectorAll('.mti-settings input[type=checkbox]')].find(i => [...i.labels].some(l => l.textContent.trim() === 'Auto rotate preview'))).labels[0].click()`,
   );
   for (const scheme of ['light', 'dark', 'forced']) {
     await cdp('Emulation.setEmulatedMedia', {
@@ -1703,6 +1703,447 @@ try {
   console.log(
     'PASS background and transparency persist across reload without rewriting storage',
   );
+  // ---- Live turntable preview (slice F) --------------------------------
+  // An asymmetric three-arm corner solid (arms 4, 3 and 2 long along x, y, z)
+  // so every quarter turn about every axis looks different.
+  const armsZip = join(temp, 'arms.zip');
+  {
+    const boxes = [
+      [0, 4, 0, 1, 0, 1],
+      [0, 1, 0, 3, 0, 1],
+      [0, 1, 0, 1, 0, 2],
+    ];
+    const lines = [];
+    boxes.forEach(([x0, x1, y0, y1, z0, z1], b) => {
+      for (const x of [x0, x1])
+        for (const y of [y0, y1])
+          for (const z of [z0, z1]) lines.push(`v ${x} ${y} ${z}`);
+      const o = b * 8;
+      for (const f of [
+        '1 2 4 3',
+        '5 7 8 6',
+        '1 5 6 2',
+        '3 4 8 7',
+        '1 3 7 5',
+        '2 6 8 4',
+      ])
+        lines.push(
+          'f ' +
+            f
+              .split(' ')
+              .map((i) => Number(i) + o)
+              .join(' '),
+        );
+    });
+    const arms = new JSZip();
+    arms.file('arms.obj', lines.join('\n') + '\n');
+    await writeFile(armsZip, await arms.generateAsync({ type: 'nodebuffer' }));
+  }
+  await evaluate(
+    `document.querySelectorAll('.mti-settings details').forEach(detail => detail.open = true)`,
+  );
+  const labelled = (type, text) =>
+    `[...document.querySelectorAll('.mti-settings input[type=${type}]')].find(i => [...i.labels].some(l => l.textContent.trim() === ${JSON.stringify(text)}))`;
+  const setNum = async (label, text) => {
+    await evaluate(
+      `(() => { const input = ${labelled('number', label)}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(text)}); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); })()`,
+    );
+    await wait(
+      `${labelled('number', label)}.value === ${JSON.stringify(text)}`,
+      `${label} = ${text}`,
+    );
+  };
+  const autoBox = labelled('checkbox', 'Auto rotate preview');
+  const setAuto = async (on) => {
+    if ((await evaluate(`${autoBox}.checked`)) !== on)
+      await evaluate(`${autoBox}.click()`);
+    assert.equal(await evaluate(`${autoBox}.checked`), on);
+  };
+  const setAxis = async (axis) => {
+    await evaluate(
+      `document.querySelector('.mti-settings [aria-haspopup=listbox]').click()`,
+    );
+    await wait(`!!document.querySelector('[role=option]')`, 'axis options');
+    await evaluate(
+      `[...document.querySelectorAll('[role=option]')].find(o => o.textContent.trim().toLowerCase() === ${JSON.stringify(axis)}).click()`,
+    );
+    await wait(
+      `document.querySelector('.mti-settings [aria-haspopup=listbox]').textContent.trim() === ${JSON.stringify(axis)}`,
+      `axis ${axis}`,
+    );
+  };
+  await evaluate(`window.tt = (() => {
+    const small = document.createElement('canvas'); small.width = small.height = 128;
+    const ctx = small.getContext('2d', { willReadFrequently: true });
+    const hash = () => {
+      ctx.clearRect(0, 0, 128, 128);
+      ctx.drawImage(document.querySelector('${PREVIEW}'), 0, 0, 128, 128);
+      const d = ctx.getImageData(0, 0, 128, 128).data;
+      let h = 2166136261;
+      for (let i = 0; i < d.length; i++) h = Math.imul(h ^ d[i], 16777619) >>> 0;
+      return h;
+    };
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    return {
+      hash,
+      settled: async () => { await frame(); await frame(); return hash(); },
+      // [t, hash] samples, one per animation frame, for ms milliseconds.
+      sample: async ms => { const out = [], t0 = performance.now(); while (performance.now() - t0 < ms) { await frame(); out.push([performance.now() - t0, hash()]); } return out; },
+    };
+  })()`);
+  const sample = (ms) => evaluate(`window.tt.sample(${ms})`);
+  const distinct = (samples) => [...new Set(samples.map(([, h]) => h))];
+  const firstSeen = distinct;
+  const settledHash = () => evaluate('window.tt.settled()');
+  // Forward steps through a learned cycle, to turn samples into an angle.
+  const advance = (samples, cycle) => {
+    let steps = 0,
+      previous = cycle.indexOf(samples[0][1]);
+    for (const [, h] of samples) {
+      const k = cycle.indexOf(h);
+      assert.ok(k >= 0, `sample is one of the ${cycle.length} cycle states`);
+      steps += (k - previous + cycle.length) % cycle.length;
+      previous = k;
+    }
+    return steps;
+  };
+
+  await upload(armsZip);
+  await wait(readyTag, 'arms preview ready');
+  await evaluate(`(() => {
+    const canvas = document.querySelector('${PREVIEW}');
+    window.__ttCanvas = canvas;
+    window.__ttGl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    window.__ttFetches = 0;
+    const real = window.fetch.bind(window);
+    window.fetch = (...args) => { if ((args[0] instanceof Request ? args[0].url : String(args[0])).startsWith('blob:')) window.__ttFetches++; return real(...args); };
+  })()`);
+  const identity = `(() => { const c = document.querySelectorAll('${PREVIEW}'); const gl = c[0].getContext('webgl2') ?? c[0].getContext('webgl'); return { count: c.length, canvas: c[0] === window.__ttCanvas, ctx: gl === window.__ttGl, lost: gl.isContextLost(), blobFetches: window.__ttFetches }; })()`;
+  const same = {
+    count: 1,
+    canvas: true,
+    ctx: true,
+    lost: false,
+    blobFetches: 0,
+  };
+
+  // Default is off, helper explains the scope, and the preview is static.
+  assert.equal(
+    await evaluate(`${autoBox}.checked`),
+    false,
+    'Auto rotate preview is off by default',
+  );
+  assert.equal(
+    await evaluate(
+      `document.getElementById(${autoBox}.getAttribute('aria-describedby')).textContent`,
+    ),
+    'Preview only. The GIF always rotates.',
+  );
+  assert.equal(
+    await evaluate(
+      `[...document.querySelectorAll('.mti-settings label')].some(l => l.textContent.trim() === 'Auto Rotate')`,
+    ),
+    false,
+    'old label is gone',
+  );
+  // Earlier checks leave the persisted axis changed; start from y.
+  await setAxis('y');
+  await setNum('Total Frames', '4');
+  await setNum('FPS', '1');
+  const staticHash = await settledHash();
+  const idle = await sample(1200);
+  assert.deepEqual(
+    distinct(idle),
+    [staticHash],
+    'preview is static while Auto rotate preview is off',
+  );
+  console.log(`PASS default off and static (angle-0 signature ${staticHash})`);
+
+  // Learn the four quarter-turn states about y, then measure progression.
+  await setAuto(true);
+  const learn = await sample(4600);
+  const cycle = firstSeen(learn);
+  console.log(
+    `y axis, 4 frames @ 1 fps: ${cycle.length} distinct states over 4.6 s; first state == static angle 0: ${cycle[0] === staticHash}`,
+  );
+  assert.equal(
+    cycle.length,
+    4,
+    'exactly four states: camera never moves, only the rig turns',
+  );
+  assert.equal(
+    cycle[0],
+    staticHash,
+    'frame 0 of the live turntable equals the static angle-0 pixels',
+  );
+  const speeds = {};
+  for (const fps of [2, 8]) {
+    await setNum('FPS', String(fps));
+    await delay(300);
+    const run = await sample(3000);
+    const steps = advance(run, cycle);
+    speeds[fps] = (steps * 90) / (run.at(-1)[0] / 1000);
+    console.log(
+      `fps ${fps}: ${steps} quarter turns (${steps * 90} deg) in ${(run.at(-1)[0] / 1000).toFixed(2)} s = ${speeds[fps].toFixed(0)} deg/s (expected ${fps * 90})`,
+    );
+    assert.ok(
+      Math.abs(speeds[fps] / (fps * 90) - 1) < 0.25,
+      `fps ${fps} progression matches frames per second`,
+    );
+  }
+  assert.ok(speeds[8] > speeds[2] * 3, 'a higher FPS advances faster');
+  assert.deepEqual(
+    await evaluate(identity),
+    same,
+    'FPS/Total Frames edits keep canvas, context and model',
+  );
+
+  // Axis: each axis has a different motion; changing it keeps the same canvas.
+  await setNum('FPS', '4');
+  const axisStates = {};
+  for (const axis of ['y', 'x', 'z']) {
+    await setAxis(axis);
+    await delay(300);
+    axisStates[axis] = distinct(await sample(2200));
+    console.log(
+      `axis ${axis}: ${axisStates[axis].length} states, contains angle 0: ${axisStates[axis].includes(staticHash)}`,
+    );
+    assert.equal(
+      axisStates[axis].length,
+      4,
+      `axis ${axis} turns through 4 states`,
+    );
+    assert.ok(
+      axisStates[axis].includes(staticHash),
+      `axis ${axis} passes through the static angle-0 pixels`,
+    );
+    assert.deepEqual(
+      await evaluate(identity),
+      same,
+      `axis ${axis} keeps canvas, context and model`,
+    );
+  }
+  for (const [a, b] of [
+    ['x', 'y'],
+    ['y', 'z'],
+    ['x', 'z'],
+  ]) {
+    const shared = axisStates[a].filter((h) => axisStates[b].includes(h));
+    console.log(`axes ${a}/${b} share ${shared.length} state(s)`);
+    assert.deepEqual(
+      shared,
+      [staticHash],
+      `axes ${a} and ${b} differ except at angle 0`,
+    );
+  }
+  await setAxis('y');
+
+  // Interaction pauses the rotation; ~1.5 s idle resumes it.
+  await evaluate(`document.querySelector('${PREVIEW}').focus()`);
+  await delay(400);
+  await delay(400);
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', text: 'a' });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a' });
+  const afterKey = await sample(4000);
+  const keyFrozen = afterKey.filter(([t]) => t < 1200);
+  assert.equal(
+    distinct(keyFrozen).length,
+    1,
+    'rotation is paused for 1.2 s after a key',
+  );
+  const keyResume = afterKey.find(([, h]) => h !== afterKey[0][1]);
+  console.log(
+    `key: frozen 1.2 s, resumed after ${keyResume ? keyResume[0].toFixed(0) : 'never'} ms`,
+  );
+  assert.ok(
+    keyResume && keyResume[0] > 1200 && keyResume[0] < 3200,
+    'rotation resumes after the idle window',
+  );
+  const point2 = await evaluate(
+    `(() => { const r = document.querySelector('${PREVIEW}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+  );
+  await cdp('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    ...point2,
+    button: 'left',
+    buttons: 1,
+    clickCount: 1,
+  });
+  await delay(100);
+  const held = await sample(2400);
+  assert.equal(
+    distinct(held).length,
+    1,
+    'rotation stays paused while the pointer is held (longer than the idle window)',
+  );
+  await cdp('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    ...point2,
+    button: 'left',
+    buttons: 0,
+    clickCount: 1,
+  });
+  const afterRelease = await sample(4000);
+  assert.equal(
+    distinct(afterRelease.filter(([t]) => t < 1200)).length,
+    1,
+    'still paused 1.2 s after release',
+  );
+  const releaseResume = afterRelease.find(([, h]) => h !== afterRelease[0][1]);
+  console.log(
+    `pointer: held 2.4 s frozen, resumed ${releaseResume ? releaseResume[0].toFixed(0) : 'never'} ms after release`,
+  );
+  assert.ok(
+    releaseResume && releaseResume[0] > 1200 && releaseResume[0] < 3200,
+    'rotation resumes after release plus idle',
+  );
+  assert.equal(
+    distinct(await sample(2000)).length > 1,
+    true,
+    'still spinning later',
+  );
+  for (const [name, run] of [
+    ['key', afterKey],
+    ['held', held],
+    ['release', afterRelease],
+  ])
+    console.log(
+      `${name}: ${run.length} samples, ${run.filter(([, h]) => !cycle.includes(h)).length} outside the cycle`,
+    );
+  assert.equal(
+    distinct([...afterKey, ...held, ...afterRelease]).every((h) =>
+      cycle.includes(h),
+    ),
+    true,
+    'interaction without movement never moved the camera',
+  );
+  console.log(
+    'PASS interaction pauses and idle resumes the turntable; camera untouched',
+  );
+
+  // prefers-reduced-motion: static, with the reason in the helper text.
+  await cdp('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  });
+  await wait(
+    `document.getElementById(${autoBox}.getAttribute('aria-describedby')).textContent.includes('reduced motion')`,
+    'reduced-motion helper text',
+  );
+  await delay(300);
+  assert.equal(await settledHash(), staticHash, 'reduced motion shows angle 0');
+  assert.deepEqual(
+    distinct(await sample(2000)),
+    [staticHash],
+    'preview stays static under prefers-reduced-motion',
+  );
+  assert.equal(
+    await evaluate(`${autoBox}.checked`),
+    true,
+    'the setting itself is kept',
+  );
+  console.log(
+    'PASS prefers-reduced-motion keeps the preview static and explains it',
+  );
+  await cdp('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+  });
+  await wait(
+    `!document.getElementById(${autoBox}.getAttribute('aria-describedby')).textContent.includes('reduced motion')`,
+    'helper text restored',
+  );
+  assert.equal(
+    distinct(await sample(2200)).length,
+    4,
+    'spins again once reduced motion is cleared',
+  );
+
+  // Off returns to the exact static angle 0, on the same canvas/context.
+  await delay(700);
+  await setAuto(false);
+  await delay(300);
+  assert.equal(
+    await settledHash(),
+    staticHash,
+    'turning it off restores the exact angle-0 pixels',
+  );
+  assert.deepEqual(
+    distinct(await sample(1500)),
+    [staticHash],
+    'static after turning off',
+  );
+  assert.deepEqual(
+    await evaluate(identity),
+    same,
+    'toggling keeps canvas, context and model',
+  );
+  console.log(
+    'PASS off restores exact angle-0 pixels; toggles keep canvas, context and model',
+  );
+
+  // Generate must not depend on the spinning preview.
+  await setNum('Total Frames', '8');
+  await evaluate(`window.ttOutputs = (() => {
+    const load = async src => { const i = new Image(); i.src = src; await i.decode(); return i; };
+    const pixels = img => { const w = img.naturalWidth ?? img.displayWidth, h = img.naturalHeight ?? img.displayHeight; const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return ctx.getImageData(0, 0, w, h).data; };
+    const hash = d => { let h = 2166136261; for (let i = 0; i < d.length; i++) h = Math.imul(h ^ d[i], 16777619) >>> 0; return h; };
+    return async () => {
+      const png = pixels(await load(document.querySelector('a[download$=".png"]').href));
+      const decoder = new ImageDecoder({ data: await (await fetch(document.querySelector('a[download$=".gif"]').href)).arrayBuffer(), type: 'image/gif' });
+      await decoder.tracks.ready;
+      const gif = [];
+      for (let i = 0; i < decoder.tracks.selectedTrack.frameCount; i++) { const { image } = await decoder.decode({ frameIndex: i }); gif.push(pixels(image)); image.close(); }
+      let diff = 0; for (let i = 0; i < png.length; i++) diff += Math.abs(png[i] - gif[0][i]);
+      return { png: hash(png), gif: gif.map(hash), pngVsGif0: diff / png.length };
+    };
+  })()`);
+  const generateWith = async (autoRotate) => {
+    await upload(armsZip);
+    await wait(readyTag, `arms preview ready (auto rotate ${autoRotate})`);
+    await setAuto(autoRotate);
+    if (autoRotate) {
+      await delay(400);
+      assert.ok(
+        distinct(await sample(1500)).length > 1,
+        'preview is spinning when Generate is pressed',
+      );
+    }
+    await evaluate("document.querySelector('.mti-button--primary').click()");
+    await wait(
+      `!!document.querySelector('a[download$=".png"]')`,
+      `generation (auto rotate ${autoRotate})`,
+      120000,
+    );
+    return evaluate('window.ttOutputs()');
+  };
+  const spun = await generateWith(true);
+  const still = await generateWith(false);
+  console.log(
+    `outputs spinning: png ${spun.png}, gif ${spun.gif.length} frames, PNG-vs-GIF0 mean diff ${spun.pngVsGif0.toFixed(2)}`,
+  );
+  console.log(
+    `outputs static:   png ${still.png}, gif ${still.gif.length} frames, PNG-vs-GIF0 mean diff ${still.pngVsGif0.toFixed(2)}`,
+  );
+  assert.equal(spun.gif.length, 8);
+  assert.equal(
+    spun.png,
+    still.png,
+    'PNG is identical with the preview spinning',
+  );
+  assert.deepEqual(
+    spun.gif,
+    still.gif,
+    'every GIF frame (including frame 0 and frame 4) is identical',
+  );
+  assert.ok(
+    spun.pngVsGif0 < 25 && still.pngVsGif0 < 25,
+    'PNG equals GIF frame 0',
+  );
+  assert.notEqual(spun.gif[0], spun.gif[4], 'the GIF itself rotates');
+  console.log(
+    'PASS Generate while spinning gives the same PNG and GIF frames as with it off',
+  );
+  await evaluate(`localStorage.removeItem('appConfig')`);
+  await cdp('Emulation.setEmulatedMedia', { features: [] });
   // Use a separate document with no pre-existing React root. The real App is
   // mounted once here and explicitly unmounted for lifecycle assertions.
   const mountFixture = async () => {
