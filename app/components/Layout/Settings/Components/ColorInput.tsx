@@ -5,12 +5,16 @@ import type React from 'react';
 import * as THREE from 'three';
 import useNotification from '../../Notifications/Utils/useNotification';
 import type { NotificationType } from '~/store/NotificationsSlice';
+import {
+  hexStringToSerializableColor,
+  type SerializableColor,
+} from '~/utils/colorSerialization';
 import UIButtons from '../../UI/UI-Button';
 
 interface IProps {
   label: string;
   value: THREE.ColorRepresentation;
-  onChange: (color: THREE.Color) => void;
+  onChange: (color: SerializableColor) => void;
   onReset: () => void;
   className?: string;
   notifyOnReset?: {
@@ -49,7 +53,7 @@ const ColorInput: React.FC<IProps> = ({
         id={id}
         type="color"
         value={`#${colorValue.getHexString()}`}
-        onChange={(e) => onChange(new THREE.Color(e.target.value))}
+        onChange={(e) => onChange(hexStringToSerializableColor(e.target.value))}
         className="mti-settings-input mti-settings-color w-24"
       />
       <UIButtons
