@@ -1,7 +1,9 @@
+import { Color } from 'three';
 import GIF from 'gif.js';
 import Worker from 'gif.js/dist/gif.worker.js?url';
 import type { customConfig } from '~/config/customConfig';
 import { normalizeErrorReason } from '~/utils/normalizeErrorReason';
+import { addGifFrames } from '~/utils/gifFrames';
 
 type GIFEncoder = InstanceType<typeof GIF> & {
   on(
@@ -21,7 +23,6 @@ export class IMGGenerator {
       quality: config.output.quality,
       width: config.output.width,
       height: config.output.height,
-      transparent: 'true',
       workerScript: Worker,
     }) as GIFEncoder;
   }
@@ -31,31 +32,6 @@ export class IMGGenerator {
       if (this.config.debug === 'normal') {
         console.log('Starting GIF creation...');
       }
-
-      let framesAdded = 0;
-
-      frames.forEach((frame, index) => {
-        const img = new Image();
-        img.src = frame;
-
-        img.onload = () => {
-          //console.log(`Frame ${index + 1} loaded and added to GIF.`);
-          this.img.addFrame(img, { delay: 1000 / this.config.animation.fps });
-
-          framesAdded++;
-          if (framesAdded === frames.length) {
-            if (this.config.debug === 'normal') {
-              console.log('All frames added, starting render...');
-            }
-            this.img.render();
-          }
-        };
-
-        img.onerror = (err) => {
-          console.error(`Error loading frame ${index + 1}:`, err);
-          reject(normalizeErrorReason(err, 'Unable to process ZIP'));
-        };
-      });
 
       this.img.on('finished', (blob: Blob) => {
         if (this.config.debug === 'normal') {
@@ -68,6 +44,42 @@ export class IMGGenerator {
         console.error('Error during GIF creation:', error);
         reject(normalizeErrorReason(error, 'Unable to process ZIP'));
       });
+
+      void addGifFrames(
+        frames,
+        (frame, index) =>
+          new Promise<HTMLImageElement>((resolveImage, rejectImage) => {
+            const img = new Image();
+            img.onload = () => resolveImage(img);
+            img.onerror = (err) => {
+              console.error(`Error loading frame ${index + 1}:`, err);
+              rejectImage(normalizeErrorReason(err, 'Unable to process ZIP'));
+            };
+            img.src = frame;
+          }),
+        (img) => {
+          // GIF is opaque; composite each frame over the configured background.
+          const flat = document.createElement('canvas');
+          flat.width = this.config.output.width;
+          flat.height = this.config.output.height;
+          const ctx = flat.getContext('2d');
+          if (!ctx) throw new Error('Failed to get canvas context');
+          ctx.fillStyle = `#${new Color(this.config.scene.background).getHexString()}`;
+          ctx.fillRect(0, 0, flat.width, flat.height);
+          ctx.drawImage(img, 0, 0, flat.width, flat.height);
+          this.img.addFrame(flat, {
+            delay: 1000 / this.config.animation.fps,
+            copy: true,
+          });
+        },
+      )
+        .then(() => {
+          if (this.config.debug === 'normal') {
+            console.log('All frames added, starting render...');
+          }
+          this.img.render();
+        })
+        .catch(reject);
     });
   }
 
