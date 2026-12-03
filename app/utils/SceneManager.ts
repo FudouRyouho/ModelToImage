@@ -4,6 +4,7 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import type { customConfig } from '~/config/customConfig';
 import type { ModelInfo } from '../types/models';
 import { resolveProjectionAspect } from '~/config/configRanges';
+import { buildModelRig } from '~/utils/modelRig';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 export const PREVIEW_RENDERER_MESSAGE =
@@ -39,6 +40,39 @@ export const fitDistance = (
   return Math.abs(maxDim / (2 * Math.tan(Math.min(v, h) / 2))) * 2;
 };
 
+/**
+ * Fixed camera framing for the normalized 1-unit reference model, independent
+ * of the model's native units and of Default Size / Model Position.
+ */
+export interface RigBounds {
+  /** Half-diagonal of the normalized model; defaults to a unit cube's. */
+  radius?: number;
+  defaultSize?: number;
+  position?: { x: number; y: number; z: number };
+}
+
+export const referenceFraming = (
+  fovDeg: number,
+  aspect: number,
+  { radius = Math.sqrt(3) / 2, defaultSize = 1, position }: RigBounds = {},
+) => {
+  const distance = fitDistance(1, fovDeg, aspect);
+  // Keep the orbiting camera outside the rig's bounding sphere (centered on
+  // Model Position, radius scaled by Default Size) so zoom never enters it.
+  const offset = position ? Math.hypot(position.x, position.y, position.z) : 0;
+  const minDistance = Math.max(
+    0.25 * distance,
+    1.05 * (offset + radius * defaultSize),
+  );
+  return {
+    distance,
+    near: distance / 100,
+    far: distance + 100,
+    minDistance,
+    maxDistance: Math.max(6 * distance, 2 * minDistance),
+  };
+};
+
 export class SceneManager {
   private scene: THREE.Scene;
 
@@ -60,7 +94,10 @@ export class SceneManager {
 
   // Set when an interactive model loaded before its container size was known;
   // the first resize re-fits once so the initial framing uses that aspect.
-  private pendingFitBox: THREE.Box3 | null = null;
+  private pendingFit = false;
+
+  // Bounding radius of the normalized model once loaded (see referenceFraming).
+  private modelRadius: number | undefined;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -80,13 +117,12 @@ export class SceneManager {
       this.controls.enablePan = false;
       this.controls.zoomSpeed = options.zoomSpeed;
       this.controls.rotateSpeed = options.rotateSpeed;
-      this.controls.minDistance = options.minDistance;
-      this.controls.maxDistance = options.maxDistance;
       this.controls.minPolarAngle = options.minPolarAngle;
       this.controls.maxPolarAngle = options.maxPolarAngle;
       this.controls.minAzimuthAngle = options.minAzimuthAngle;
       this.controls.maxAzimuthAngle = options.maxAzimuthAngle;
     }
+    this.fitCamera();
 
     this.setupLights();
     this.setupEnvironment();
@@ -105,10 +141,9 @@ export class SceneManager {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.containerSized = true;
-    if (this.pendingFitBox) {
-      const box = this.pendingFitBox;
-      this.pendingFitBox = null;
-      this.adjustCamera(box);
+    if (this.pendingFit) {
+      this.pendingFit = false;
+      this.fitCamera();
     }
   }
 
@@ -234,8 +269,12 @@ export class SceneManager {
       }
       if (resourceError) throw resourceError;
       this.prepareModel(object);
-      this.currentObject = object;
-      this.scene.add(object);
+      const { root, radius } = buildModelRig(object, this.config.model);
+      this.modelRadius = radius;
+      this.fitCamera();
+      this.pendingFit = !!this.controls && !this.containerSized;
+      this.currentObject = root;
+      this.scene.add(root);
     } catch (error) {
       console.error('Error loading model:', error);
       throw error;
@@ -352,7 +391,7 @@ export class SceneManager {
       0.1,
       1000,
     );
-    // Placeholder pose; adjustCamera() frames the model once it is loaded.
+    // Placeholder pose; fitCamera() frames the reference model on construction.
     camera.position.set(0, 0, 5);
     camera.lookAt(new THREE.Vector3(0, 0, 0));
     return camera;
@@ -425,27 +464,11 @@ export class SceneManager {
   }
 
   private prepareModel(object: THREE.Object3D): void {
-    const box = new THREE.Box3().setFromObject(object);
-    const center = box.getCenter(new THREE.Vector3());
-    const size = box.getSize(new THREE.Vector3());
-
     if (this.config.debug === 'normal') {
-      console.log('Model size:', size);
-      console.log('Model center:', center);
+      const box = new THREE.Box3().setFromObject(object);
+      console.log('Model size:', box.getSize(new THREE.Vector3()));
+      console.log('Model center:', box.getCenter(new THREE.Vector3()));
     }
-    const maxDim = Math.max(size.x, size.y, size.z);
-    const scale = this.config.model.defaultSize / maxDim;
-
-    object.scale.set(1, 1, 1);
-
-    if (this.config.debug === 'normal') {
-      console.log('Applied scale factor:', scale);
-    }
-
-    object.position.sub(center.multiplyScalar(scale));
-    this.adjustCamera(box);
-    this.pendingFitBox =
-      this.controls && !this.containerSized ? box.clone() : null;
 
     object.traverse((child) => {
       if (child instanceof THREE.Mesh) {
@@ -461,18 +484,23 @@ export class SceneManager {
     });
   }
 
-  private adjustCamera(box: THREE.Box3): void {
-    const { fov } = this.config.camera;
-
-    const size = box.getSize(new THREE.Vector3());
-    const maxDim = Math.max(size.x, size.y, size.z);
-    const distance = fitDistance(maxDim, fov, this.camera.aspect);
-
-    const center = box.getCenter(new THREE.Vector3());
-    this.camera.position.set(center.x, center.y, distance);
-    this.camera.lookAt(center);
+  // Fixed reference framing: the camera looks at the origin at a distance that
+  // fits a 1-unit model, whatever the model's native size.
+  private fitCamera(): void {
+    const framing = referenceFraming(
+      this.config.camera.fov,
+      this.camera.aspect,
+      { ...this.config.model, radius: this.modelRadius },
+    );
+    const origin = new THREE.Vector3(0, 0, 0);
+    this.camera.position.set(0, 0, framing.distance);
+    this.camera.near = framing.near;
+    this.camera.far = framing.far;
+    this.camera.lookAt(origin);
     if (this.controls) {
-      this.controls.target.copy(center);
+      this.controls.minDistance = framing.minDistance;
+      this.controls.maxDistance = framing.maxDistance;
+      this.controls.target.copy(origin);
       this.controls.update();
     }
     this.camera.updateProjectionMatrix();

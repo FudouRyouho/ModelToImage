@@ -14,6 +14,10 @@ export const CONFIG_RANGES = {
   directionalIntensity: { min: 0, max: 5, step: 0.1, integer: false },
   // Optional camera aspect override; null means auto (output ratio).
   aspect: { min: 0.25, max: 4, step: 0.05, integer: false },
+  // Default Size scales the normalized (1-unit) reference model.
+  modelSize: { min: 0.1, max: 10, step: 0.1, integer: false },
+  // Model Position per axis, in world units (reference model = 1 unit).
+  modelPosition: { min: -10, max: 10, step: 0.1, integer: false },
   totalFrames: { min: 2, max: 360, step: 1, integer: true },
   fps: { min: 1, max: 60, step: 1, integer: false },
   outputSize: { min: 16, max: 2048, step: 1, integer: true },
@@ -80,6 +84,10 @@ interface GuardConfig {
     ambient?: { intensity?: unknown };
     directional?: { intensity?: unknown };
   };
+  model?: {
+    defaultSize?: unknown;
+    position?: { x?: unknown; y?: unknown; z?: unknown };
+  };
   animation: { totalFrames: unknown; fps: unknown };
   output: { width: unknown; height: unknown; quality?: unknown };
 }
@@ -107,6 +115,23 @@ export const findRangeError = (config: GuardConfig): string | null => {
     ],
     ['GIF quality', CONFIG_RANGES.gifQuality, config.output.quality],
   ];
+  if (config.model?.defaultSize !== undefined) {
+    checks.push([
+      'Model size',
+      CONFIG_RANGES.modelSize,
+      config.model.defaultSize,
+    ]);
+  }
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const value = config.model?.position?.[axis];
+    if (value !== undefined) {
+      checks.push([
+        `Model position ${axis.toUpperCase()}`,
+        CONFIG_RANGES.modelPosition,
+        value,
+      ]);
+    }
+  }
   const aspect = config.camera?.aspect;
   if (aspect !== null && aspect !== undefined) {
     checks.push(['Camera aspect', CONFIG_RANGES.aspect, aspect]);
