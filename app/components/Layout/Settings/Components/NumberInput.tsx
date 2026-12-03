@@ -43,7 +43,7 @@ const NumberInput: React.FC<IProps> = ({
   };
 
   return (
-    <div className={`flex items-center gap-2 ${className}`}>
+    <div className={`mti-settings-row ${className}`}>
       <label htmlFor={id} className="text-sm">
         {label}
       </label>

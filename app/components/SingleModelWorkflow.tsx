@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import type { customConfig } from '~/config/customConfig';
@@ -40,6 +41,8 @@ export default function SingleModelWorkflow() {
     !errors.preview && errors.render === RENDER_RENDERER_MESSAGE;
   const [result, setResult] = useState<RenderModelJobResult | null>(null);
   const [mode, setMode] = useState<'gif' | 'model'>('model');
+  const [tab, setTab] = useState<'input' | 'output' | 'scene'>('input');
+  const tabs = ['scene', 'input', 'output'] as const;
   const [job, setJob] = useState<{
     id: number;
     session: PreviewSession;
@@ -148,7 +151,10 @@ export default function SingleModelWorkflow() {
           type="button"
           className="mti-button"
           disabled={busy}
-          onClick={() => input.current?.click()}
+          onClick={() => {
+            flushSync(() => setTab('input'));
+            input.current?.click();
+          }}
         >
           Choose ZIP
         </button>
@@ -167,82 +173,141 @@ export default function SingleModelWorkflow() {
           aria-label="Model ZIP and results"
         >
           <div className="mti-panel-heading">
-            <div>
-              <p className="mti-eyebrow">Input</p>
-              <h2>Model ZIP</h2>
-            </div>
+            <h2>Workspace</h2>
             <span className="mti-tag">Local</span>
           </div>
-          <div className="mti-file-card">
-            <label htmlFor="model-zip">
-              {file ? 'Selected ZIP' : 'No ZIP selected'}
-            </label>
-            <input
-              ref={input}
-              id="model-zip"
-              className="mti-file-input"
-              type="file"
-              accept=".zip,application/zip"
-              disabled={busy}
-              onChange={(event) => {
-                if (busy) return;
-                const next = event.target.files?.[0] ?? null;
-                selection.current++;
-                owner.close();
-                setPreviewStatus(next ? 'loading' : 'empty');
-                setSession(null);
-                setFile(next);
-                setJob(null);
-                setResult(null);
-                setMode('model');
-                updateErrors({ type: 'reset' });
-                setRendererFailed(false);
-                setStage('');
-                event.target.value = '';
-              }}
-            />
-            {file && <p>{file.name}</p>}
+          <div
+            className="mti-tabs"
+            role="tablist"
+            aria-label="Workspace panels"
+          >
+            {tabs.map((item, index) => (
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                id={`tab-${item}`}
+                aria-controls={`panel-${item}`}
+                aria-selected={tab === item}
+                tabIndex={tab === item ? 0 : -1}
+                onClick={() => setTab(item)}
+                onKeyDown={(event) => {
+                  let next = index;
+                  if (event.key === 'ArrowRight')
+                    next = (index + 1) % tabs.length;
+                  else if (event.key === 'ArrowLeft')
+                    next = (index + tabs.length - 1) % tabs.length;
+                  else if (event.key === 'Home') next = 0;
+                  else if (event.key === 'End') next = tabs.length - 1;
+                  else return;
+                  event.preventDefault();
+                  const nextTab = tabs[next];
+                  if (!nextTab) return;
+                  setTab(nextTab);
+                  document.getElementById(`tab-${nextTab}`)?.focus();
+                }}
+              >
+                {item.charAt(0).toUpperCase() + item.slice(1)}
+              </button>
+            ))}
           </div>
-          <details className="mti-disclosure">
-            <summary>ZIP requirements</summary>
-            <p>
-              Include exactly one OBJ, optionally one MTL and its PNG/JPEG/TGA
-              textures. ZIP limit: 64 MiB, 128 entries, 64 MiB per entry, 128
-              MiB expanded.
-            </p>
-          </details>
-          {result && (
-            <section className="mti-results" aria-label="Generated files">
-              <h3>Generated files</h3>
-              <img
-                className="mti-result-png"
-                src={result.pngUrl}
-                alt={`${name} PNG render`}
+          <section
+            role="tabpanel"
+            id="panel-scene"
+            aria-labelledby="tab-scene"
+            tabIndex={0}
+            hidden={tab !== 'scene'}
+          >
+            <h3>Scene</h3>
+            <p className="mti-note">Scene hierarchy is not available yet.</p>
+          </section>
+          <section
+            role="tabpanel"
+            id="panel-input"
+            aria-labelledby="tab-input"
+            tabIndex={0}
+            hidden={tab !== 'input'}
+          >
+            <div className="mti-file-card">
+              <label htmlFor="model-zip">
+                {file ? 'Selected ZIP' : 'No ZIP selected'}
+              </label>
+              <input
+                ref={input}
+                id="model-zip"
+                className="mti-file-input"
+                type="file"
+                accept=".zip,application/zip"
+                disabled={busy}
+                onChange={(event) => {
+                  if (busy) return;
+                  const next = event.target.files?.[0] ?? null;
+                  selection.current++;
+                  owner.close();
+                  setPreviewStatus(next ? 'loading' : 'empty');
+                  setSession(null);
+                  setFile(next);
+                  setJob(null);
+                  setResult(null);
+                  setMode('model');
+                  updateErrors({ type: 'reset' });
+                  setRendererFailed(false);
+                  setStage('');
+                  event.target.value = '';
+                }}
               />
+              {file && <p>{file.name}</p>}
+            </div>
+            <details className="mti-disclosure">
+              <summary>ZIP requirements</summary>
               <p>
-                <a
-                  className="mti-link"
-                  href={result.pngUrl}
-                  download={`${name}.png`}
-                >
-                  Download PNG
-                </a>
+                Include exactly one OBJ, optionally one MTL and its PNG/JPEG/TGA
+                textures. ZIP limit: 64 MiB, 128 entries, 64 MiB per entry, 128
+                MiB expanded.
               </p>
-              <p>
-                <a
-                  className="mti-link"
-                  href={result.gifUrl}
-                  download={`${name}.gif`}
-                >
-                  Download GIF
-                </a>
-              </p>
-            </section>
-          )}
-          <p className="mti-note">
-            Download both results before selecting another ZIP or starting
-            again.
-          </p>
+            </details>
+          </section>
+          <section
+            role="tabpanel"
+            id="panel-output"
+            aria-labelledby="tab-output"
+            tabIndex={0}
+            hidden={tab !== 'output'}
+          >
+            {!result && <p className="mti-note">No results yet.</p>}
+            {result && (
+              <section className="mti-results" aria-label="Generated files">
+                <h3>Generated files</h3>
+                <img
+                  className="mti-result-png"
+                  src={result.pngUrl}
+                  alt={`${name} PNG render`}
+                />
+                <p>
+                  <a
+                    className="mti-link"
+                    href={result.pngUrl}
+                    download={`${name}.png`}
+                  >
+                    Download PNG
+                  </a>
+                </p>
+                <p>
+                  <a
+                    className="mti-link"
+                    href={result.gifUrl}
+                    download={`${name}.gif`}
+                  >
+                    Download GIF
+                  </a>
+                </p>
+              </section>
+            )}
+            <p className="mti-note">
+              Download both results before selecting another ZIP or starting
+              again.
+            </p>
+          </section>
         </aside>
         <section className="mti-viewport" aria-label="Model and GIF preview">
           <div className="mti-view-head">

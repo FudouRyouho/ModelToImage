@@ -158,6 +158,54 @@ try {
   });
   await cdp('Page.navigate', { url: `http://127.0.0.1:${address.port}/` });
   await wait("!!document.querySelector('#model-zip')", 'SPA load');
+  await check(
+    'workspace tabs and initial input',
+    `(() => { const tabs = [...document.querySelectorAll('[role=tab]')]; return tabs.map(t => t.textContent.trim()).join(',') === 'Scene,Input,Output' && tabs[1].getAttribute('aria-selected') === 'true' && !!document.querySelector('#model-zip').getClientRects().length; })()`,
+  );
+  await evaluate(
+    `document.querySelector('[role=tab][aria-selected=true]').focus()`,
+  );
+  await cdp('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'ArrowRight',
+    code: 'ArrowRight',
+  });
+  await cdp('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: 'ArrowRight',
+    code: 'ArrowRight',
+  });
+  await check(
+    'tabs keyboard navigation',
+    `document.activeElement.textContent.trim() === 'Output' && document.activeElement.getAttribute('aria-selected') === 'true' && !document.querySelector('#model-zip').getClientRects().length`,
+  );
+  await evaluate(`document.querySelectorAll('[role=tab]')[0].click()`);
+  await check(
+    'scene is an honest placeholder',
+    `document.querySelector('[role=tabpanel]:not([hidden])').textContent.includes('not available')`,
+  );
+  await evaluate(`document.querySelectorAll('[role=tab]')[1].click()`);
+  await check(
+    'inspector aligned compact rows',
+    `(() => { const row = document.querySelector('.mti-settings input[type=number]').parentElement; const [label, field, reset] = [...row.children].map(el => el.getBoundingClientRect()); return Math.abs(label.y + label.height/2 - field.y - field.height/2) < 2 && reset.width <= 36 && field.x > label.x; })()`,
+  );
+  await check(
+    'inspector has no heavy separators',
+    `![...document.querySelectorAll('.mti-settings *')].some(el => el.className?.toString().includes('h-[1px]'))`,
+  );
+  await evaluate(`document.querySelectorAll('[role=tab]')[2].click()`);
+  await check(
+    'Output selected before header picker',
+    `document.querySelector('[role=tab][aria-selected=true]').textContent.trim() === 'Output'`,
+  );
+  await evaluate(
+    `window.__zipPicker = null; const zip = document.querySelector('#model-zip'); zip.click = () => { window.__zipPicker = { tab: document.querySelector('[role=tab][aria-selected=true]').textContent.trim(), visible: zip.getClientRects().length > 0 }; }; document.querySelector('.mti-topbar .mti-button').click();`,
+  );
+  await check(
+    'header Choose ZIP reveals Input before picker',
+    `window.__zipPicker?.tab === 'Input' && window.__zipPicker.visible === true`,
+  );
+  await evaluate(`delete document.querySelector('#model-zip').click`);
   await evaluate(
     `document.querySelectorAll('.mti-settings details').forEach(detail => detail.open = true)`,
   );
@@ -486,6 +534,7 @@ try {
     "document.querySelector('[role=status]') && document.querySelector('#model-zip').disabled",
     'processing lock',
   );
+  await evaluate("document.querySelectorAll('[role=tab]')[0].click()");
   await check(
     'processing lock and GIF unavailable',
     "document.querySelector('#model-zip').disabled && document.querySelector('.mti-segmented button:last-child').disabled && document.querySelector('fieldset').disabled",
@@ -494,6 +543,15 @@ try {
     "!!(document.querySelector('.mti-results') || document.querySelector('[role=alert]'))",
     'generation completion',
     120000,
+  );
+  await check(
+    'completion keeps user-selected Scene tab',
+    "document.querySelector('[role=tab][aria-selected=true]').textContent.trim() === 'Scene' && !document.querySelector('.mti-results').getClientRects().length",
+  );
+  await evaluate("document.querySelectorAll('[role=tab]')[2].click()");
+  await check(
+    'manually selected Output tab shows downloads',
+    "document.querySelector('[role=tab][aria-selected=true]').textContent.trim() === 'Output' && document.querySelector('.mti-results').getClientRects().length > 0",
   );
   await check(
     'completed PNG and GIF downloads',
