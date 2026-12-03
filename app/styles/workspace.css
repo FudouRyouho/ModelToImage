@@ -178,6 +178,55 @@
   width: 100%;
   height: 100%;
 }
+/*
+ * The wrapper adds a solid black outer edge; the blended child is the white
+ * "negative" line, and the inner edge keeps it visible on mid-gray. Blending
+ * must not wrap the black edges (black under difference changes nothing).
+ */
+.mti-output-gate {
+  position: absolute;
+  box-sizing: border-box;
+  outline: 1px solid #000;
+  pointer-events: none;
+}
+.mti-output-gate__line,
+.mti-output-gate__inner {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.mti-output-gate__line {
+  inset: 0;
+  border: 2px solid #fff;
+  mix-blend-mode: difference;
+}
+.mti-output-gate__inner {
+  inset: 2px;
+  border: 1px solid #000;
+}
+.mti-output-gate[data-exact='false'] .mti-output-gate__line {
+  border-style: dashed;
+}
+.mti-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (forced-colors: active) {
+  .mti-output-gate {
+    outline-color: CanvasText;
+  }
+  .mti-output-gate__line {
+    mix-blend-mode: normal;
+    border-color: Highlight;
+  }
+  .mti-output-gate__inner {
+    display: none;
+  }
+}
 .mti-gif {
   display: block;
   max-width: 100%;

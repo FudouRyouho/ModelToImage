@@ -15,6 +15,7 @@ import type { RenderModelJobResult } from '~/utils/renderModelJob';
 import {
   RENDER_RENDERER_MESSAGE,
   RendererCreationError,
+  type CameraViewSnapshot,
 } from '~/utils/SceneManager';
 import { findRangeError } from '~/config/configRanges';
 import Settings from './Layout/Settings/Settings';
@@ -48,6 +49,7 @@ export default function SingleModelWorkflow() {
     id: number;
     session: PreviewSession;
     config: customConfig;
+    view: CameraViewSnapshot | null;
   } | null>(null);
   const preview = useRef<ModelPreviewHandle>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -112,7 +114,9 @@ export default function SingleModelWorkflow() {
   }, []);
 
   const start = () => {
-    if (!session || busy) return;
+    if (!session || busy || previewStatus !== 'ready') return;
+    const view = preview.current?.snapshotView();
+    if (!view) return;
     if (
       !Number.isSafeInteger(config.animation.totalFrames) ||
       config.animation.totalFrames < 2 ||
@@ -142,7 +146,13 @@ export default function SingleModelWorkflow() {
     updateErrors({ type: 'render-error', message: null });
     setStage('loading');
     setBusy(true);
-    setJob((previous) => ({ id: (previous?.id ?? 0) + 1, session, config }));
+    const jobConfig = structuredClone(config);
+    setJob((previous) => ({
+      id: (previous?.id ?? 0) + 1,
+      session,
+      config: jobConfig,
+      view,
+    }));
   };
   const name = result?.model.name.replace(/\.obj$/i, '') ?? 'model';
   return (
@@ -167,11 +177,25 @@ export default function SingleModelWorkflow() {
         <button
           type="button"
           className="mti-button mti-button--primary"
-          disabled={!session || busy}
+          disabled={!session || busy || previewStatus !== 'ready'}
+          aria-describedby={
+            file && previewStatus !== 'ready'
+              ? 'preview-generation-help'
+              : undefined
+          }
           onClick={start}
         >
           {busy ? 'Processing…' : 'Generate PNG + GIF'}
         </button>
+        {file && previewStatus !== 'ready' && (
+          <p id="preview-generation-help" role="status">
+            {previewFailedInRenderer
+              ? 'The preview could not start, so generation is unavailable. Reload the page or try again.'
+              : previewStatus === 'error'
+                ? 'The ZIP could not be previewed, so generation is unavailable. Choose another ZIP.'
+                : 'Wait for the preview to be ready before generating.'}
+          </p>
+        )}
       </header>
       <div className="mti-workbench">
         <aside
@@ -431,6 +455,7 @@ export default function SingleModelWorkflow() {
               key={job.id}
               session={job.session}
               config={job.config}
+              view={job.view}
               onProgress={onProgress}
               onSettled={onSettled}
             />

@@ -4,6 +4,7 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import type { customConfig } from '~/config/customConfig';
 import type { ModelInfo } from '../types/models';
 import { resolveProjectionAspect } from '~/config/configRanges';
+import { computeOutputGate } from '~/utils/outputGate';
 import { buildModelRig } from '~/utils/modelRig';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
@@ -44,6 +45,11 @@ export const fitDistance = (
  * Fixed camera framing for the normalized 1-unit reference model, independent
  * of the model's native units and of Default Size / Model Position.
  */
+export interface CameraViewSnapshot {
+  readonly position: Readonly<{ x: number; y: number; z: number }>;
+  readonly target: Readonly<{ x: number; y: number; z: number }>;
+}
+
 export interface RigBounds {
   /** Half-diagonal of the normalized model; defaults to a unit cube's. */
   radius?: number;
@@ -94,6 +100,8 @@ export class SceneManager {
 
   private containerSized = false;
 
+  private viewport: { width: number; height: number } | null = null;
+
   // Set when an interactive model loaded before its container size was known;
   // the first resize re-fits once so the initial framing uses that aspect.
   private pendingFit = false;
@@ -140,12 +148,31 @@ export class SceneManager {
     )
       return;
     this.renderer.setSize(width, height, false);
+    this.viewport = { width, height };
     this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
+    this.applyPreviewProjection();
     this.containerSized = true;
     if (this.pendingFit) {
       this.pendingFit = false;
       this.fitCamera();
+    }
+  }
+
+  snapshotView(): CameraViewSnapshot {
+    const { x, y, z } = this.camera.position;
+    const target = this.controls?.target ?? new THREE.Vector3();
+    return {
+      position: { x, y, z },
+      target: { x: target.x, y: target.y, z: target.z },
+    };
+  }
+
+  applyView(view: CameraViewSnapshot): void {
+    this.camera.position.set(view.position.x, view.position.y, view.position.z);
+    this.camera.lookAt(view.target.x, view.target.y, view.target.z);
+    if (this.controls) {
+      this.controls.target.set(view.target.x, view.target.y, view.target.z);
+      this.controls.update();
     }
   }
 
@@ -374,7 +401,7 @@ export class SceneManager {
   updateConfig(newConfig: Partial<customConfig>): void {
     this.config = { ...this.config, ...newConfig };
 
-    if (newConfig.camera) {
+    if (newConfig.camera || (newConfig.output && this.controls)) {
       this.updateCamera();
     }
     if (newConfig.lighting) {
@@ -401,6 +428,23 @@ export class SceneManager {
     if (newConfig.output && !this.controls) {
       this.updateRenderer();
     }
+  }
+
+  // The preview keeps the camera pose but widens its vertical FOV so the whole
+  // output frame is visible ("contain"); the output keeps the configured FOV.
+  private applyPreviewProjection(): void {
+    const { fov } = this.config.camera;
+    if (this.viewport) {
+      this.camera.fov = computeOutputGate(
+        this.viewport.width,
+        this.viewport.height,
+        fov,
+        resolveProjectionAspect(this.config),
+      ).previewFov;
+    } else {
+      this.camera.fov = fov;
+    }
+    this.camera.updateProjectionMatrix();
   }
 
   private setupCamera(): THREE.PerspectiveCamera {
@@ -529,11 +573,13 @@ export class SceneManager {
   }
 
   private updateCamera(): void {
-    this.camera.fov = this.config.camera.fov;
     // An interactive preview keeps the aspect of its container.
-    if (!this.controls) {
-      this.camera.aspect = resolveProjectionAspect(this.config);
+    if (this.controls) {
+      this.applyPreviewProjection();
+      return;
     }
+    this.camera.fov = this.config.camera.fov;
+    this.camera.aspect = resolveProjectionAspect(this.config);
     this.camera.updateProjectionMatrix();
   }
 

@@ -578,7 +578,25 @@ try {
   await wait("!!document.querySelector('[role=alert]')", 'invalid ZIP error');
   await check(
     'invalid ZIP rejected without results',
-    "!!document.querySelector('[role=alert]') && !document.querySelector('.mti-results') && document.querySelector('.mti-button--primary').disabled",
+    "!!document.querySelector('[role=alert]') && !document.querySelector('.mti-results') && document.querySelector('.mti-button--primary').disabled && document.body.innerText.includes('Choose another ZIP.') && !document.body.innerText.includes('adjust settings') && !document.body.innerText.includes('Wait for the preview')",
+  );
+  // Preview renderer failure: generation stays blocked with recovery guidance.
+  await evaluate(`(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    window.restorePreviewContext = () => { HTMLCanvasElement.prototype.getContext = getContext; };
+    HTMLCanvasElement.prototype.getContext = function (...args) {
+      return this.getAttribute('aria-label') === 'Interactive model preview' ? null : getContext.apply(this, args);
+    };
+  })()`);
+  await upload(valid);
+  await wait(
+    `document.querySelector('[role=alert] h2')?.textContent === 'Unable to start preview'`,
+    'preview renderer failure alert',
+  );
+  await evaluate('window.restorePreviewContext()');
+  await check(
+    'preview renderer failure blocks generation with recovery guidance',
+    `document.querySelector('.mti-button--primary').disabled && document.body.innerText.includes('The preview could not start') && document.body.innerText.includes('Reload the page or try again.') && !document.body.innerText.includes('adjust settings') && !document.body.innerText.includes('Wait for the preview') && !document.querySelector('canvas[aria-label="Model render"]')`,
   );
   await upload(valid);
   await wait(
@@ -640,6 +658,10 @@ try {
     'replacement remains loading while new model is held',
     `!${replacementReady} && !document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')`,
   );
+  await check(
+    'generation is unavailable while preview model is loading',
+    `document.querySelector('.mti-button--primary').disabled && document.body.innerText.includes('Wait for the preview to be ready before generating.')`,
+  );
   await evaluate(
     'window.replacementRestoreFetch(); window.replacementPending.shift()()',
   );
@@ -694,6 +716,75 @@ try {
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key });
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key });
   };
+  const captureExpr = `(() => {
+    const canvas = document.querySelector('canvas[aria-label="Interactive model preview"]');
+    const gate = document.querySelector('[data-output-gate]');
+    const c = canvas.getBoundingClientRect(), g = gate.getBoundingClientRect();
+    return { preview: canvas.toDataURL(), gate: { x: g.x - c.x, y: g.y - c.y, w: g.width, h: g.height }, canvas: { w: canvas.width, h: canvas.height } };
+  })()`;
+  const compareExpr = `(async () => {
+    const snap = window.snapshot;
+    const load = async src => { const image = new Image(); image.src = src; await image.decode(); return image; };
+    const preview = await load(snap.preview);
+    const png = await load(document.querySelector('a[download$=".png"]').href);
+    const scale = Math.min(1, 256 / Math.max(png.naturalWidth, png.naturalHeight));
+    const cw = Math.max(1, Math.round(png.naturalWidth * scale)), ch = Math.max(1, Math.round(png.naturalHeight * scale));
+    const pixels = draw => { const c = document.createElement('canvas'); c.width = cw; c.height = ch; const ctx = c.getContext('2d'); draw(ctx); return ctx.getImageData(0, 0, cw, ch).data; };
+    const a = pixels(ctx => ctx.drawImage(preview, snap.gate.x, snap.gate.y, snap.gate.w, snap.gate.h, 0, 0, cw, ch));
+    const b = pixels(ctx => ctx.drawImage(png, 0, 0, cw, ch));
+    let intersection = 0, union = 0;
+    for (let p = 3; p < a.length; p += 4) { const x = a[p] > 128, y = b[p] > 128; if (x && y) intersection++; if (x || y) union++; }
+    const decoder = new ImageDecoder({data: await (await fetch(document.querySelector('a[download$=".gif"]').href)).arrayBuffer(), type: 'image/gif'});
+    await decoder.tracks.ready; const {image} = await decoder.decode({frameIndex: 0});
+    const gif = pixels(ctx => ctx.drawImage(image, 0, 0, cw, ch)); image.close();
+    let gifDiff = 0, count = 0;
+    for (let p = 0; p < b.length; p += 4) if (b[p+3] > 250) { for (let c = 0; c < 3; c++) gifDiff += Math.abs(b[p+c] - gif[p+c]); count += 3; }
+    const eps = 1;
+    return {
+      iou: union ? intersection / union : 0, silhouettePixels: union,
+      gifMeanDifference: count ? gifDiff / count : 0,
+      gateInside: snap.gate.x >= -eps && snap.gate.y >= -eps && snap.gate.x + snap.gate.w <= snap.canvas.w + eps && snap.gate.y + snap.gate.h <= snap.canvas.h + eps,
+      gateAspect: snap.gate.w / snap.gate.h, outputAspect: png.naturalWidth / png.naturalHeight,
+      output: [png.naturalWidth, png.naturalHeight],
+    };
+  })()`;
+  const assertTransfer = (label, m, aspect) => {
+    console.log(`view transfer ${label}`, JSON.stringify(m));
+    assert.ok(m.gateInside, `${label}: gate lies within the canvas`);
+    assert.ok(m.silhouettePixels > 500, `${label}: silhouette present`);
+    assert.ok(
+      m.iou >= 0.9,
+      `${label}: gate silhouette matches PNG (IoU ${m.iou})`,
+    );
+    assert.ok(
+      m.gifMeanDifference < 25,
+      `${label}: PNG equals GIF frame 0 (${m.gifMeanDifference})`,
+    );
+    assert.ok(
+      Math.abs(m.gateAspect / (aspect ?? m.outputAspect) - 1) < 0.02,
+      `${label}: gate aspect ${m.gateAspect}`,
+    );
+  };
+  const runGateCase = async (label, aspect) => {
+    await wait(
+      "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
+      `${label} preview ready`,
+    );
+    await evaluate(
+      'document.querySelector(\'canvas[aria-label="Interactive model preview"]\').focus()',
+    );
+    await press('ArrowLeft');
+    await press('+');
+    await canvasImage();
+    await evaluate(`window.snapshot = ${captureExpr}`);
+    await evaluate("document.querySelector('.mti-button--primary').click()");
+    await wait(
+      `!!document.querySelector('a[download$=".png"]')`,
+      `${label} generation completion`,
+      120000,
+    );
+    assertTransfer(label, await evaluate(compareExpr), aspect);
+  };
   const beforeWheel = await canvasImage();
   const point = await evaluate(
     `(() => { const r = document.querySelector('canvas[aria-label="Interactive model preview"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
@@ -722,7 +813,26 @@ try {
   const afterZoom = await canvasImage();
   assert.notEqual(afterZoom, afterOrbit, 'zoom changes rendered pixels');
   console.log('PASS keyboard zoom changes rendered pixels');
+  await evaluate(`(() => {
+    window.snapshot = ${captureExpr};
+    window.transferPending = [];
+    const original = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await original(...args);
+      if ((args[0] instanceof Request ? args[0].url : String(args[0])).startsWith('blob:')) await new Promise(resolve => window.transferPending.push(resolve));
+      return response;
+    };
+    window.releaseTransfer = () => { window.fetch = original; window.transferPending.shift()(); };
+  })()`);
   await evaluate("document.querySelector('.mti-button--primary').click()");
+  await wait(
+    'window.transferPending.length === 1',
+    'render load held after snapshot',
+  );
+  // Interacting after Generate must not change the captured view.
+  await press('ArrowLeft');
+  await press('+');
+  await evaluate('window.releaseTransfer()');
   await wait(
     "document.querySelector('[role=status]') && document.querySelector('#model-zip').disabled",
     'processing lock',
@@ -750,6 +860,7 @@ try {
     'completed PNG and GIF downloads',
     "!!document.querySelector('a[download$=\".png\"]') && !!document.querySelector('a[download$=\".gif\"]') && !document.querySelector('.mti-segmented button:last-child').disabled",
   );
+  assertTransfer('square 512x512 orbit+zoom', await evaluate(compareExpr));
   await check(
     'PNG and GIF retain configured output dimensions',
     `(async () => {
@@ -778,8 +889,8 @@ try {
     'replacement resets results and mode',
     "!document.querySelector('.mti-results') && !document.querySelector('.mti-gif') && document.querySelector('.mti-segmented button:first-child').getAttribute('aria-pressed') === 'true'",
   );
-  // Portrait output: the final render must frame the model for the output
-  // aspect (alpha bounding box stays inside the canvas with a margin).
+  // Portrait output keeps the preview pose and uses the output projection;
+  // its narrower horizontal field can crop what the wider viewport displays.
   await typeAndBlur('Height', 0, '1024');
   await wait(
     `${numberInputByLabel('Height', 0)}.value === '1024'`,
@@ -789,59 +900,136 @@ try {
     "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
     'preview ready for portrait output',
   );
-  await evaluate("document.querySelector('.mti-button--primary').click()");
+  await runGateCase('portrait 512x1024 orbit+zoom');
+  await evaluate(
+    `[...document.querySelectorAll('.mti-settings button[aria-label="Reset Height"]')].find(b => b.previousElementSibling.value === '1024').click()`,
+  );
+  // Wide output in the same landscape viewport.
+  await typeAndBlur('Height', 0, '256');
+  await typeAndBlur('Width', 0, '1024');
   await wait(
-    `!!document.querySelector('a[download$=".png"]')`,
-    'portrait generation completion',
-    120000,
+    `${numberInputByLabel('Height', 0)}.value === '256' && ${numberInputByLabel('Width', 0)}.value === '1024'`,
+    'wide output applied',
   );
-  assert.ok(
-    await evaluate(`!!document.querySelector('a[download$=".png"]')`),
-    `portrait generation failed: ${await evaluate("document.querySelector('[role=alert]')?.innerText ?? document.body.innerText.slice(0, 300)")}`,
+  await upload(valid);
+  await runGateCase('wide 1024x256 orbit+zoom');
+  // Advanced aspect override changes the gate (and the render projection).
+  const gateAspect = () =>
+    evaluate(
+      `(() => { const r = document.querySelector('[data-output-gate]').getBoundingClientRect(); return r.width / r.height; })()`,
+    );
+  const wideGate = await gateAspect();
+  await evaluate(`${aspectControls}.box.click()`);
+  await evaluate(
+    `(() => { const { field } = ${aspectControls}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '1'); field.dispatchEvent(new Event('input', { bubbles: true })); field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); })()`,
   );
-  const portrait = await evaluate(`(async () => {
-    const image = new Image();
-    image.src = document.querySelector('a[download$=".png"]').href;
-    await image.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(image, 0, 0);
-    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    let minX = Infinity, minY = Infinity, maxX = -1, maxY = -1;
-    for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
-      if (data[(y * canvas.width + x) * 4 + 3] > 0) {
-        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
-      }
-    }
-    return JSON.stringify({ width: canvas.width, height: canvas.height, minX, minY, maxX, maxY });
-  })()`);
-  const box = JSON.parse(portrait);
-  assert.deepEqual([box.width, box.height], [512, 1024], 'portrait PNG size');
-  assert.ok(
-    box.maxX >= 0 &&
-      box.minX >= 8 &&
-      box.minY >= 8 &&
-      box.maxX <= box.width - 9 &&
-      box.maxY <= box.height - 9,
-    `portrait model must stay inside the canvas with a margin: ${portrait}`,
+  await wait(
+    `(() => { const r = document.querySelector('[data-output-gate]').getBoundingClientRect(); return Math.abs(r.width / r.height - 1) < 0.02; })()`,
+    'override aspect 1 changes the gate',
   );
-  console.log(
-    `PASS portrait output keeps the model inside the canvas ${portrait}`,
+  assert.ok(wideGate > 3.5, `wide gate aspect before override ${wideGate}`);
+  console.log(`PASS aspect override moves the gate ${wideGate} -> 1`);
+  await upload(valid);
+  await runGateCase('override aspect 1 on 1024x256 output', 1);
+  await evaluate(`${aspectControls}.reset.click()`);
+  await evaluate(
+    `[...document.querySelectorAll('.mti-settings button[aria-label="Reset Width"]')].find(b => b.previousElementSibling.value === '1024').click()`,
+  );
+  await wait(
+    `${numberInputByLabel('Width', 0)}.value === '512'`,
+    'output width reset after wide check',
   );
   await evaluate(
-    `document.querySelector('button[aria-label="Reset Height"]') ? [...document.querySelectorAll('.mti-settings button[aria-label="Reset Height"]')].find(b => b.previousElementSibling.value === '1024').click() : 0`,
+    `[...document.querySelectorAll('.mti-settings button[aria-label="Reset Height"]')].find(b => b.previousElementSibling.value === '256').click()`,
   );
   await wait(
     `${numberInputByLabel('Height', 0)}.value === '512'`,
-    'output height reset after portrait check',
+    'output height reset after wide check',
   );
   await upload(valid);
   await wait(
     "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
-    'ready after portrait check',
+    'ready after wide check',
+  );
+  await check(
+    'output gate overlay is inert and hidden from assistive technology',
+    `(() => { const g = document.querySelector('[data-output-gate]'); const line = g.querySelector('.mti-output-gate__line'); const s = getComputedStyle(g), l = getComputedStyle(line); return g.getAttribute('aria-hidden') === 'true' && s.pointerEvents === 'none' && l.pointerEvents === 'none' && l.mixBlendMode === 'difference' && parseFloat(l.borderTopWidth) === 2 && s.outlineStyle === 'solid'; })()`,
+  );
+  // Contrast of the gate lines on black, white and mid-gray backgrounds:
+  // the best of the white (difference) line and the black edges must reach 3:1.
+  for (const [name, color] of [
+    ['black', '#000000'],
+    ['white', '#ffffff'],
+    ['mid-gray', '#808080'],
+  ]) {
+    await evaluate(
+      `document.querySelector('.mti-stage').style.background = ${JSON.stringify(color)}`,
+    );
+    await delay(300);
+    const shot = (await cdp('Page.captureScreenshot', { format: 'png' })).data;
+    const contrast = await evaluate(`(async () => {
+      const g = document.querySelector('[data-output-gate]').getBoundingClientRect();
+      const image = new Image();
+      image.src = 'data:image/png;base64,${shot}';
+      await image.decode();
+      const c = document.createElement('canvas'); c.width = image.naturalWidth; c.height = image.naturalHeight;
+      const ctx = c.getContext('2d'); ctx.drawImage(image, 0, 0);
+      const x0 = Math.round(g.x), y = Math.round(g.y + g.height / 4);
+      const at = dx => [...ctx.getImageData(x0 + dx, y, 1, 1).data].slice(0, 3);
+      const lum = rgb => rgb.map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+      const ratio = (p, q) => { const a = lum(p), b = lum(q); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); };
+      const bg = at(-10);
+      const samples = { outer: at(-1), white: [at(0), at(1)], inner: at(2) };
+      const white = Math.min(ratio(samples.white[0], bg), ratio(samples.white[1], bg));
+      const edges = Math.max(ratio(samples.outer, bg), ratio(samples.inner, bg));
+      return { bg, white, edges, best: Math.max(white, edges), inView: g.bottom <= innerHeight && g.x > 10 };
+    })()`);
+    console.log(`gate contrast on ${name}`, JSON.stringify(contrast));
+    assert.ok(contrast.inView, `${name}: gate is fully inside the viewport`);
+    assert.ok(contrast.best >= 3, `${name}: gate contrast ${contrast.best}`);
+  }
+  await evaluate(`document.querySelector('.mti-stage').style.background = ''`);
+  await cdp('Emulation.setEmulatedMedia', {
+    features: [{ name: 'forced-colors', value: 'active' }],
+  });
+  await check(
+    'gate keeps a forced-colors fallback',
+    `(() => { const g = document.querySelector('[data-output-gate]'); const line = g.querySelector('.mti-output-gate__line'); const inner = g.querySelector('.mti-output-gate__inner'); return getComputedStyle(line).mixBlendMode === 'normal' && getComputedStyle(inner).display === 'none' && getComputedStyle(g).outlineStyle === 'solid' && parseFloat(getComputedStyle(line).borderTopWidth) === 2; })()`,
+  );
+  await cdp('Emulation.setEmulatedMedia', { features: [] });
+  // Extreme proportion: the preview cannot widen enough, so the gate keeps its
+  // exact aspect but is flagged approximate.
+  await typeAndBlur('FOV', 0, '120');
+  await typeAndBlur('Width', 0, '2048');
+  await typeAndBlur('Height', 0, '16');
+  await wait(
+    `${numberInputByLabel('Width', 0)}.value === '2048' && ${numberInputByLabel('Height', 0)}.value === '16'`,
+    'extreme output applied',
+  );
+  await wait(
+    `document.querySelector('[data-output-gate]')?.dataset.exact === 'false'`,
+    'approximate gate flag',
+  );
+  await check(
+    'approximate gate is dashed, labelled and keeps the exact aspect',
+    `(() => { const g = document.querySelector('[data-output-gate]'); const r = g.getBoundingClientRect(); const line = g.querySelector('.mti-output-gate__line'); return getComputedStyle(line).borderTopStyle === 'dashed' && g.title === 'Approximate output frame for this extreme proportion' && !!document.querySelector('[role=note]')?.textContent.includes('Approximate output frame') && Math.abs(r.width / r.height / 128 - 1) < 0.02; })()`,
+  );
+  await evaluate(
+    `[...document.querySelectorAll('.mti-settings button[aria-label="Reset Width"]')].find(b => b.previousElementSibling.value === '2048').click()`,
+  );
+  await evaluate(
+    `[...document.querySelectorAll('.mti-settings button[aria-label="Reset Height"]')].find(b => b.previousElementSibling.value === '16').click()`,
+  );
+  await wait(
+    `${numberInputByLabel('Width', 0)}.value === '512' && ${numberInputByLabel('Height', 0)}.value === '512' && document.querySelector('[data-output-gate]')?.dataset.exact === 'true'`,
+    'output reset after extreme check',
+  );
+  await evaluate(
+    `[...document.querySelectorAll('.mti-settings button[aria-label="Reset FOV"]')].find(b => b.previousElementSibling.value === '120').click()`,
+  );
+  await wait(
+    `${numberInputByLabel('FOV', 0)}.value === '75'`,
+    'FOV reset after extreme check',
   );
   // Default Size / Model Position / native-size independence (fixed reference
   // camera): measure the alpha bounding box of the generated PNG.
@@ -1196,9 +1384,8 @@ try {
     'PASS replacement and unmount retain package URLs until consumers settle',
   );
 
-  // Hold the preview's OBJ while starting a separate render load. Three's
-  // loader deduplicates concurrent requests for the same URL, so the render
-  // is held on its MTL while the preview is held on its OBJ.
+  // A pending textured preview cannot start a render; after readiness, an
+  // independently held render still retains the package through unmount.
   await mountFixture();
   await evaluate('window.trace.hold = true');
   await upload(textured);
@@ -1215,28 +1402,25 @@ try {
     'texture loaded from package URL',
     "window.trace.images.some(image => image.loaded && window.trace.created.some(entry => entry.type === 'image/png' && entry.url === image.url))",
   );
+  await check(
+    'textured pending preview blocks generation',
+    `document.querySelector('.mti-button--primary').disabled && !document.querySelector('canvas[aria-label="Model render"]')`,
+  );
+  await evaluate('window.trace.hold = false; window.trace.pending.shift()()');
+  await wait(
+    `document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')`,
+    'textured preview ready',
+  );
   await evaluate(
-    `document.querySelector('canvas[aria-label="Interactive model preview"]').addEventListener('webglcontextlost', () => window.trace.previewDisposed = true, {once:true}); document.querySelector('.mti-button--primary').click()`,
+    `window.trace.hold = true; document.querySelector('.mti-button--primary').click()`,
   );
   await wait(
-    'window.trace.pending.length === 2 && document.querySelector("#model-zip").disabled',
-    'preview and render held concurrently',
+    'window.trace.pending.length === 1 && document.querySelector("#model-zip").disabled',
+    'textured render held',
   );
   await evaluate('window.fixtureRoot.unmount()');
   const allUrlsUsable = `Promise.all(window.trace.created.map(async entry => { try { return (await window.fetchReal(entry.url)).ok; } catch { return false; } })).then(values => values.length === 3 && values.every(Boolean) && window.trace.revoked.length === 0)`;
-  await check(
-    'all package URLs usable with both consumers unsettled',
-    allUrlsUsable,
-  );
-  await evaluate('window.trace.pending.shift()()');
-  await wait(
-    'window.trace.previewDisposed',
-    'preview disposal after its load settles',
-  );
-  await check(
-    'all package URLs usable after preview settles while render is held',
-    allUrlsUsable,
-  );
+  await check('all package URLs usable with render unsettled', allUrlsUsable);
   await evaluate('window.trace.hold = false; window.trace.pending.shift()()');
   await wait(
     'window.trace.created.every(entry => window.trace.revoked.includes(entry.url))',
