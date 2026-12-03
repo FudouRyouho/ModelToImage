@@ -134,6 +134,31 @@ void test('releasing the renderer frees the context once and survives a later di
   assert.deepEqual(calls, ['dispose', 'loss']);
 });
 
+void test('interactive config updates change rig and projection without moving the camera', async () => {
+  const manager = scene();
+  const objPath = URL.createObjectURL(new Blob([objText]));
+  try {
+    await manager.loadModel({ ...config, objPath });
+    const state = manager as unknown as {
+      scene: THREE.Scene;
+      camera: THREE.PerspectiveCamera;
+    };
+    const before = state.camera.position.clone();
+    manager.updateConfig({
+      camera: { ...defaultConfig.camera, fov: 42 },
+      model: { defaultSize: 2, position: { x: 0.5, y: 0, z: 0 } },
+    });
+    const rig = state.scene.children[0]!;
+    const box = new THREE.Box3().setFromObject(rig);
+    assert.equal(state.camera.fov, 42);
+    assert.ok(state.camera.position.equals(before));
+    assert.ok(Math.abs(box.getSize(new THREE.Vector3()).x - 2) < 1e-9);
+    assert.ok(Math.abs(box.getCenter(new THREE.Vector3()).x - 0.5) < 1e-9);
+  } finally {
+    URL.revokeObjectURL(objPath);
+  }
+});
+
 const legacyDistance = (maxDim: number, fovDeg: number) =>
   (maxDim / (2 * Math.tan((fovDeg * Math.PI) / 180 / 2))) * 2;
 
