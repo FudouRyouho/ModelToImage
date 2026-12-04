@@ -2142,6 +2142,983 @@ try {
   console.log(
     'PASS Generate while spinning gives the same PNG and GIF frames as with it off',
   );
+  // ---- Viewer controls: pan, reset, damping, shortcuts (slice G) --------
+  // Fixed behavior (no settings): right-drag / Shift+drag pan, wheel zoom to
+  // the cursor, damping, Reset view (button, F, 0, double-click), Shift+Arrows.
+  const flatZip = join(temp, 'flat.zip');
+  {
+    // Three rectangles in the z = 0 plane (an asymmetric flat "F"): a plane
+    // facing the camera makes zoom about a point an exact image homothety.
+    const lines = [];
+    [
+      [0, 0, 4, 1],
+      [0, 1, 1, 3],
+      [3, 1, 4, 2],
+    ].forEach(([x0, y0, x1, y1], r) => {
+      for (const [x, y] of [
+        [x0, y0],
+        [x1, y0],
+        [x1, y1],
+        [x0, y1],
+      ])
+        lines.push(`v ${x} ${y} 0`);
+      lines.push(`f ${r * 4 + 1} ${r * 4 + 2} ${r * 4 + 3} ${r * 4 + 4}`);
+    });
+    const flat = new JSZip();
+    flat.file('flat.obj', lines.join('\n') + '\n');
+    await writeFile(flatZip, await flat.generateAsync({ type: 'nodebuffer' }));
+  }
+  const modKeys = { shift: 8, ctrl: 2, alt: 1, meta: 4 };
+  const keyEvent = async (key, mods = 0, extra = {}) => {
+    await cdp('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key,
+      modifiers: mods,
+      ...extra,
+    });
+    await cdp('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key,
+      modifiers: mods,
+      ...extra,
+    });
+  };
+  const mouse = (type, x, y, o = {}) =>
+    cdp('Input.dispatchMouseEvent', {
+      type,
+      x,
+      y,
+      button: 'none',
+      buttons: 0,
+      clickCount: 0,
+      modifiers: 0,
+      ...o,
+    });
+  const drag = async ({
+    button = 'left',
+    buttons = 1,
+    modifiers = 0,
+    from,
+    to,
+    steps = 8,
+    release = true,
+  }) => {
+    await mouse('mouseMoved', from.x, from.y);
+    await mouse('mousePressed', from.x, from.y, {
+      button,
+      buttons,
+      clickCount: 1,
+      modifiers,
+    });
+    for (let i = 1; i <= steps; i++)
+      await mouse(
+        'mouseMoved',
+        from.x + ((to.x - from.x) * i) / steps,
+        from.y + ((to.y - from.y) * i) / steps,
+        { button, buttons, modifiers },
+      );
+    if (release)
+      await mouse('mouseReleased', to.x, to.y, {
+        button,
+        buttons: 0,
+        clickCount: 1,
+        modifiers,
+      });
+  };
+  const canvasRect = () =>
+    evaluate(
+      `(() => { const r = document.querySelector('${PREVIEW}').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`,
+    );
+  const at = (rect, fx, fy) => ({
+    x: rect.x + rect.w * fx,
+    y: rect.y + rect.h * fy,
+  });
+  await evaluate(`window.vc = {
+    handle: () => {
+      const canvas = document.querySelector('${PREVIEW}');
+      let fiber = canvas[Object.keys(canvas).find(k => k.startsWith('__reactFiber$'))];
+      while (fiber) {
+        const handle = fiber.memoizedProps?.ref?.current;
+        if (handle?.snapshotView) return handle;
+        fiber = fiber.return;
+      }
+      return null;
+    },
+    events: [],
+  };
+  for (const type of ['contextmenu', 'keydown'])
+    window.addEventListener(type, event => window.vc.events.push({ type, key: event.key, target: event.target === document.querySelector('${PREVIEW}') ? 'canvas' : event.target.tagName, prevented: event.defaultPrevented }));`);
+  const snap = async () =>
+    JSON.parse(
+      await evaluate('JSON.stringify(window.vc.handle().snapshotView())'),
+    );
+  const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+  const len = (v) => Math.hypot(v.x, v.y, v.z);
+  const offsetOf = (s) => sub(s.position, s.target);
+  const sameVec = (a, b, eps, label) =>
+    assert.ok(len(sub(a, b)) <= eps, `${label}: ${JSON.stringify([a, b])}`);
+  const settle = async (ms = 1500) => {
+    await delay(ms);
+    await canvasImage();
+  };
+  const overridePrefersReduced = (value) =>
+    cdp('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value }],
+    });
+  const focusCanvas = () =>
+    evaluate(`document.querySelector('${PREVIEW}').focus()`);
+
+  await setAuto(false);
+  await setNum('Default Size', '1');
+  await upload(armsZip);
+  await wait(readyTag, 'viewer controls: arms preview ready');
+  await evaluate(`(() => {
+    const canvas = document.querySelector('${PREVIEW}');
+    window.__vcCanvas = canvas;
+    window.__vcGl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+  })()`);
+  const vcIdentity = `(() => { const c = document.querySelectorAll('${PREVIEW}'); const gl = c[0].getContext('webgl2') ?? c[0].getContext('webgl'); return c.length === 1 && c[0] === window.__vcCanvas && gl === window.__vcGl && !gl.isContextLost(); })()`;
+  await focusCanvas();
+  const freshImage = await canvasImage();
+  const freshView = await snap();
+  const rect = await canvasRect();
+  const centre = at(rect, 0.5, 0.5);
+  const d0 = len(offsetOf(freshView));
+  sameVec(freshView.target, { x: 0, y: 0, z: 0 }, 0, 'fresh target');
+  console.log(
+    `fresh view: distance ${d0.toFixed(4)}, canvas ${rect.w}x${rect.h}`,
+  );
+
+  // Discoverability and structure.
+  assert.equal(
+    await evaluate(
+      `document.getElementById(document.querySelector('${PREVIEW}').getAttribute('aria-describedby'))?.textContent`,
+    ),
+    'Drag: orbit · Right-drag or Shift+drag: pan · Wheel: zoom · Arrows: orbit · Shift+Arrows: pan · +/−: zoom · F or 0: reset view · Double-click: reset',
+    'canvas is described by the documented shortcuts',
+  );
+  await check(
+    'viewer buttons: Reset view next to the zoom buttons, canvas touch-action none',
+    `(() => { const buttons = [...document.querySelectorAll('.mti-controls button')]; const names = buttons.map(b => b.getAttribute('aria-label') ?? b.textContent.trim()); return names.join('|') === 'Reset view|Zoom out|Zoom in' && buttons[0].tagName === 'BUTTON' && getComputedStyle(document.querySelector('${PREVIEW}')).touchAction === 'none'; })()`,
+  );
+
+  // Right-drag pans: pixels and snapshot target change, orbit offset does not.
+  await drag({
+    button: 'right',
+    buttons: 2,
+    from: at(rect, 0.5, 0.5),
+    to: at(rect, 0.62, 0.56),
+  });
+  await settle();
+  const rightPan = await snap();
+  console.log(`right-drag target ${JSON.stringify(rightPan.target)}`);
+  assert.notEqual(await canvasImage(), freshImage, 'right-drag changes pixels');
+  assert.ok(len(rightPan.target) > 0.05, 'right-drag moves the target');
+  assert.ok(
+    rightPan.target.x < 0 && rightPan.target.y > 0,
+    'dragging right/down moves the camera left/up (content follows the cursor)',
+  );
+  sameVec(
+    offsetOf(rightPan),
+    offsetOf(freshView),
+    1e-6,
+    'pan keeps the orbit offset',
+  );
+  assert.equal(
+    await evaluate(
+      `window.vc.events.some(e => e.type === 'contextmenu' && e.target === 'canvas')`,
+    ),
+    true,
+    'a real right-click reached the canvas',
+  );
+  assert.equal(
+    await evaluate(
+      `window.vc.events.filter(e => e.type === 'contextmenu' && e.target === 'canvas').every(e => e.prevented)`,
+    ),
+    true,
+    'the browser context menu is prevented over the canvas',
+  );
+  assert.equal(
+    await evaluate(
+      `(() => { const dispatch = el => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); return [dispatch(document.querySelector('${PREVIEW}')), dispatch(document.querySelector('.mti-settings')), dispatch(document.querySelector('.mti-topbar'))].join(); })()`,
+    ),
+    'false,true,true',
+    'contextmenu is prevented on the canvas only',
+  );
+  assert.ok(
+    (await evaluate(`${vcIdentity}`)) === true,
+    'same canvas and context after right-drag',
+  );
+
+  // Reset view button restores the exact initial pose and pixels.
+  await evaluate(
+    `[...document.querySelectorAll('.mti-controls button')].find(b => b.textContent.trim() === 'Reset view').click()`,
+  );
+  assert.equal(
+    await canvasImage(),
+    freshImage,
+    'Reset view button restores the fresh pixels',
+  );
+  assert.deepEqual(await snap(), freshView, 'button restores the exact pose');
+  console.log('PASS right-drag pans; context menu prevented; button resets');
+
+  // Shift+left-drag pans too.
+  await drag({
+    modifiers: modKeys.shift,
+    from: at(rect, 0.5, 0.5),
+    to: at(rect, 0.4, 0.45),
+  });
+  await settle();
+  const shiftPan = await snap();
+  console.log(`Shift+drag target ${JSON.stringify(shiftPan.target)}`);
+  assert.ok(len(shiftPan.target) > 0.05, 'Shift+drag moves the target');
+  assert.ok(shiftPan.target.x > 0 && shiftPan.target.y < 0);
+  sameVec(offsetOf(shiftPan), offsetOf(freshView), 1e-6, 'Shift+drag no orbit');
+  assert.notEqual(await canvasImage(), freshImage, 'Shift+drag changes pixels');
+  await focusCanvas();
+  await keyEvent('f');
+  await settle(300);
+  assert.equal(await canvasImage(), freshImage, 'F restores the fresh pixels');
+  console.log('PASS Shift+drag pans; F resets');
+
+  // Keyboard on the focused canvas: Shift+Arrows pan, Arrows still orbit.
+  await keyEvent('ArrowRight', modKeys.shift);
+  await keyEvent('ArrowUp', modKeys.shift);
+  const keyPan = await snap();
+  console.log(`Shift+Arrows target ${JSON.stringify(keyPan.target)}`);
+  assert.ok(keyPan.target.x > 0.01 && keyPan.target.y > 0.01);
+  sameVec(offsetOf(keyPan), offsetOf(freshView), 1e-6, 'Shift+Arrows no orbit');
+  await keyEvent('ArrowLeft');
+  const keyOrbit = await snap();
+  assert.deepEqual(keyOrbit.target, keyPan.target, 'plain arrow keeps target');
+  assert.ok(
+    len(sub(offsetOf(keyOrbit), offsetOf(keyPan))) > 0.05 &&
+      Math.abs(len(offsetOf(keyOrbit)) - d0) < 1e-6,
+    'plain arrow orbits at constant distance',
+  );
+  await keyEvent('0');
+  await settle(300);
+  assert.equal(await canvasImage(), freshImage, '0 restores the fresh pixels');
+  assert.deepEqual(await snap(), freshView, '0 restores the exact pose');
+  console.log('PASS Shift+Arrows pan, Arrows orbit, 0 resets');
+
+  // Keys we must not swallow, and keys that must do nothing, on the canvas.
+  await evaluate('window.vc.events.length = 0');
+  await keyEvent('Tab', 0, { code: 'Tab', windowsVirtualKeyCode: 9 });
+  assert.notEqual(
+    await evaluate(
+      `document.activeElement === document.querySelector('${PREVIEW}')`,
+    ),
+    true,
+    'Tab moves focus out of the canvas',
+  );
+  await focusCanvas();
+  await keyEvent('Tab', modKeys.shift, {
+    code: 'Tab',
+    windowsVirtualKeyCode: 9,
+  });
+  assert.notEqual(
+    await evaluate(
+      `document.activeElement === document.querySelector('${PREVIEW}')`,
+    ),
+    true,
+    'Shift+Tab moves focus out of the canvas',
+  );
+  await focusCanvas();
+  await keyEvent('Escape');
+  for (const [key, mods] of [
+    ['f', modKeys.ctrl],
+    ['0', modKeys.ctrl],
+    ['+', modKeys.meta],
+    ['ArrowLeft', modKeys.alt],
+    ['ArrowRight', modKeys.ctrl | modKeys.shift],
+  ])
+    await keyEvent(key, mods);
+  assert.deepEqual(
+    await evaluate(
+      `window.vc.events.filter(e => e.type === 'keydown').map(e => [e.key, e.prevented])`,
+    ),
+    [
+      ['Tab', false],
+      ['Tab', false],
+      ['Escape', false],
+      ['f', false],
+      ['0', false],
+      ['+', false],
+      ['ArrowLeft', false],
+      ['ArrowRight', false],
+    ],
+    'Tab, Shift+Tab, Escape and Ctrl/Alt/Meta combos are not swallowed',
+  );
+  assert.deepEqual(await snap(), freshView, 'unhandled keys leave the view');
+  // Not on window: with focus elsewhere the same keys change nothing.
+  await evaluate('document.activeElement.blur()');
+  await keyEvent('ArrowLeft', modKeys.shift);
+  await keyEvent('ArrowLeft');
+  await keyEvent('+');
+  await keyEvent('f');
+  assert.deepEqual(
+    await snap(),
+    freshView,
+    'keys outside the canvas do nothing',
+  );
+  console.log('PASS keyboard is canvas-only and never swallows Tab/combos');
+
+  // Reset button is keyboard operable (Enter), like the zoom buttons.
+  await focusCanvas();
+  await keyEvent('ArrowLeft', modKeys.shift);
+  await evaluate(
+    `[...document.querySelectorAll('.mti-controls button')].find(b => b.textContent.trim() === 'Reset view').focus()`,
+  );
+  await keyEvent('Enter', 0, {
+    code: 'Enter',
+    text: '\r',
+    windowsVirtualKeyCode: 13,
+  });
+  assert.deepEqual(await snap(), freshView, 'Enter on Reset view resets');
+
+  // Zoom bounds with the wheel (zoom to cursor) stay inside the rig limits.
+  const wheelAt = async (point, deltaY, times) => {
+    await mouse('mouseMoved', point.x, point.y);
+    for (let i = 0; i < times; i++) {
+      await cdp('Input.dispatchMouseEvent', {
+        type: 'mouseWheel',
+        x: point.x,
+        y: point.y,
+        deltaX: 0,
+        deltaY,
+      });
+      await delay(30);
+    }
+    await settle(200);
+  };
+  await wheelAt(at(rect, 0.65, 0.35), -120, 60);
+  const zoomedIn = await snap();
+  await wheelAt(at(rect, 0.35, 0.65), 120, 120);
+  const zoomedOut = await snap();
+  console.log(
+    `wheel bounds: in ${len(offsetOf(zoomedIn)).toFixed(3)}, out ${len(offsetOf(zoomedOut)).toFixed(3)} (fresh ${d0.toFixed(3)})`,
+  );
+  assert.ok(len(offsetOf(zoomedIn)) >= 0.25 * d0 - 1e-6, 'min distance holds');
+  assert.ok(len(offsetOf(zoomedOut)) <= 6 * d0 + 1e-6, 'max distance holds');
+  assert.ok(
+    len(zoomedIn.target) <= 3 * 0.8660254 + 1e-6,
+    'target stays bounded',
+  );
+  assert.ok(
+    len(zoomedOut.target) <= 3 * 0.8660254 + 1e-6,
+    'target stays bounded',
+  );
+  await focusCanvas();
+  await keyEvent('f');
+  assert.deepEqual(await snap(), freshView, 'reset after extreme wheel zoom');
+  console.log('PASS wheel zoom bounds hold and reset recovers');
+
+  // Public visibility oracle: how many canvas pixels differ from the
+  // background (the model is on screen when this is clearly nonzero).
+  const modelPixels = () =>
+    evaluate(`(async () => {
+    const canvas = document.querySelector('${PREVIEW}');
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const w = canvas.width, h = canvas.height;
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(canvas, 0, 0);
+    const d = ctx.getImageData(0, 0, w, h).data;
+    let n = 0;
+    for (let i = 4; i < d.length; i += 4) if (Math.abs(d[i] - d[0]) + Math.abs(d[i+1] - d[1]) + Math.abs(d[i+2] - d[2]) + Math.abs(d[i+3] - d[3]) > 24) n++;
+    return n;
+  })()`);
+  const freshPixels = await modelPixels();
+  assert.ok(
+    freshPixels > 2000,
+    `model visible in the fresh view (${freshPixels})`,
+  );
+  // Pan clamp under extreme drags and key repeats.
+  const limit = 3 * 0.8660254;
+  for (let i = 0; i < 6; i++)
+    await drag({
+      modifiers: modKeys.shift,
+      from: at(rect, 0.9, 0.9),
+      to: at(rect, 0.05, 0.05),
+      steps: 3,
+    });
+  await settle();
+  const farPan = await snap();
+  const farPanPixels = await modelPixels();
+  for (let i = 0; i < 150; i++) await keyEvent('ArrowLeft', modKeys.shift);
+  await settle();
+  const farKeys = await snap();
+  const farKeysPixels = await modelPixels();
+  console.log(
+    `extreme pan: |target| ${len(farPan.target).toFixed(3)} (drags), ${len(farKeys.target).toFixed(3)} (keys), limit <= ${limit.toFixed(3)}; model pixels ${farPanPixels} / ${farKeysPixels} (fresh ${freshPixels})`,
+  );
+  for (const n of [farPanPixels, farKeysPixels])
+    assert.ok(n > 300, `the model stays visible at the pan bound (${n} px)`);
+  for (const s of [farPan, farKeys]) {
+    assert.ok(len(s.target) <= limit + 1e-6, 'target stays in the pan sphere');
+    assert.ok(len(s.target) > 0.4, 'the drags really reached the bound');
+    assert.ok(Math.abs(len(offsetOf(s)) - d0) < 1e-6, 'distance is kept');
+  }
+  await focusCanvas();
+  await keyEvent('f');
+  assert.deepEqual(await snap(), freshView, 'reset recovers from the bound');
+  console.log('PASS pan clamp holds under extreme drags and key repeats');
+
+  // Reset (button, F, 0, double-click) after orbit + pan + zoom, no recreation.
+  const messUp = async () => {
+    await drag({ from: at(rect, 0.5, 0.5), to: at(rect, 0.6, 0.45) });
+    await drag({
+      button: 'right',
+      buttons: 2,
+      from: at(rect, 0.5, 0.5),
+      to: at(rect, 0.42, 0.58),
+    });
+    await wheelAt(at(rect, 0.6, 0.4), -120, 3);
+    await settle();
+  };
+  const resets = {
+    button: () =>
+      evaluate(
+        `[...document.querySelectorAll('.mti-controls button')].find(b => b.textContent.trim() === 'Reset view').click()`,
+      ),
+    F: async () => {
+      await focusCanvas();
+      await keyEvent('F');
+    },
+    0: async () => {
+      await focusCanvas();
+      await keyEvent('0');
+    },
+    'double-click': async () => {
+      await mouse('mouseMoved', centre.x, centre.y);
+      for (const clickCount of [1, 2]) {
+        await mouse('mousePressed', centre.x, centre.y, {
+          button: 'left',
+          buttons: 1,
+          clickCount,
+        });
+        await mouse('mouseReleased', centre.x, centre.y, {
+          button: 'left',
+          buttons: 0,
+          clickCount,
+        });
+      }
+    },
+  };
+  for (const [name, reset] of Object.entries(resets)) {
+    await messUp();
+    assert.notEqual(
+      await canvasImage(),
+      freshImage,
+      `${name}: view was changed`,
+    );
+    await reset();
+    await settle(200);
+    assert.equal(await canvasImage(), freshImage, `${name}: pixels == fresh`);
+    assert.deepEqual(await snap(), freshView, `${name}: exact pose`);
+    assert.equal(
+      await evaluate(vcIdentity),
+      true,
+      `${name}: same canvas/context`,
+    );
+    console.log(`PASS reset via ${name} restores fresh pixels and exact pose`);
+  }
+
+  // Damping: measurable post-release motion that settles in ~1 s; none under
+  // prefers-reduced-motion; reset kills pending inertia.
+  const dragPan = async () => {
+    await drag({
+      button: 'right',
+      buttons: 2,
+      from: at(rect, 0.5, 0.5),
+      to: at(rect, 0.7, 0.6),
+      steps: 6,
+    });
+  };
+  const trace = async (ms) => {
+    const out = [];
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      out.push([Date.now() - t0, (await snap()).target]);
+      await delay(25);
+    }
+    return out;
+  };
+  await dragPan();
+  const t0 = Date.now();
+  const damped = await trace(2500);
+  const finalTarget = damped.at(-1)[1];
+  const total = len(finalTarget);
+  const early = damped[0][1];
+  const remaining = len(sub(finalTarget, early));
+  const settled = damped.find(
+    ([, t]) => len(sub(finalTarget, t)) < 0.01 * total,
+  );
+  console.log(
+    `damping on: |target| ${total.toFixed(4)}, motion after release ${remaining.toFixed(4)} (${((remaining / total) * 100).toFixed(0)}%), within 1% after ${settled[0]} ms (trace started ${damped[0][0]} ms after drag, ${Date.now() - t0} ms trace)`,
+  );
+  assert.ok(remaining > 0.05 * total, 'measurable inertia after release');
+  assert.ok(settled[0] < 1000, `settles within ~1 s (${settled[0]} ms)`);
+  await focusCanvas();
+  await keyEvent('f');
+  await dragPan();
+  await keyEvent('f'); // reset while inertia is pending
+  const killed = await trace(1200);
+  for (const [, t] of killed)
+    sameVec(t, { x: 0, y: 0, z: 0 }, 0, 'no inertia overshoot after reset');
+  assert.deepEqual(
+    await snap(),
+    freshView,
+    'reset with pending damping is exact',
+  );
+  console.log('PASS damping settles and reset kills pending inertia');
+
+  await overridePrefersReduced('reduce');
+  await delay(300);
+  await dragPan();
+  await delay(150);
+  const reducedA = await snap();
+  await delay(1200);
+  const reducedB = await snap();
+  console.log(
+    `reduced motion: |target| ${len(reducedA.target).toFixed(4)}, drift after release ${len(sub(reducedB.target, reducedA.target)).toExponential(2)}`,
+  );
+  assert.ok(len(reducedA.target) > 0.05, 'the drag still pans');
+  sameVec(
+    reducedA.target,
+    reducedB.target,
+    1e-9,
+    'no inertia under reduced motion',
+  );
+  await focusCanvas();
+  await keyEvent('f');
+  await overridePrefersReduced('no-preference');
+  await delay(300);
+  await dragPan();
+  await delay(150);
+  const backA = await snap();
+  await delay(1200);
+  assert.ok(
+    len(sub((await snap()).target, backA.target)) > 0.01,
+    'inertia returns when reduced motion is cleared',
+  );
+  await focusCanvas();
+  await keyEvent('f');
+  console.log(
+    'PASS no damping under prefers-reduced-motion, back when cleared',
+  );
+
+  // Reset while the turntable runs: pose exact, same canvas, angle untouched.
+  await setNum('Total Frames', '4');
+  await setNum('FPS', '1');
+  await setAuto(true);
+  await delay(400);
+  const states = new Set();
+  for (const [, h] of await sample(4600)) states.add(h);
+  console.log(`turntable states at the fresh view: ${states.size}`);
+  assert.equal(states.size, 4, 'four turntable states at the fresh view');
+  // Angle unchanged: change view right after a frame flip and reset by key;
+  // the pixels must be exactly the pre-interaction state.
+  const flipped = async () => {
+    let previous = await evaluate('window.tt.hash()');
+    for (let i = 0; i < 400; i++) {
+      await delay(10);
+      const h = await evaluate('window.tt.hash()');
+      if (h !== previous) return h;
+    }
+    throw new Error('turntable did not advance');
+  };
+  await focusCanvas();
+  const beforeKeys = await flipped();
+  await keyEvent('ArrowLeft', modKeys.shift);
+  await keyEvent('ArrowDown');
+  assert.notEqual(await settledHash(), beforeKeys, 'view moved');
+  await keyEvent('f');
+  assert.equal(
+    await settledHash(),
+    beforeKeys,
+    'reset keeps the turntable angle (pixels equal the pre-interaction frame)',
+  );
+  // Reset by button while spinning (no pause from the pointer): pose exact.
+  await delay(1700);
+  await drag({
+    button: 'right',
+    buttons: 2,
+    from: at(rect, 0.5, 0.5),
+    to: at(rect, 0.58, 0.52),
+  });
+  await evaluate(
+    `[...document.querySelectorAll('.mti-controls button')].find(b => b.textContent.trim() === 'Reset view').click()`,
+  );
+  assert.deepEqual(
+    await snap(),
+    freshView,
+    'button reset exact while spinning',
+  );
+  const afterButton = await sample(3000);
+  assert.ok(
+    distinct(afterButton).every((h) => states.has(h)),
+    'every state after the reset is one of the fresh-view turntable states',
+  );
+  assert.ok(distinct(afterButton).length > 1, 'the turntable keeps spinning');
+  assert.equal(await evaluate(vcIdentity), true, 'same canvas/context');
+  await setAuto(false);
+  await delay(300);
+  assert.equal(await settledHash(), states.values().next().value, 'angle 0');
+  console.log('PASS reset leaves the turntable angle and canvas untouched');
+
+  // Zoom anchoring on a flat, camera-facing model: the wheel keeps the point
+  // under the cursor, the buttons and +/- keys keep the centre.
+  await upload(flatZip);
+  await wait(readyTag, 'flat preview ready');
+  await delay(300);
+  const silhouette = () => `(async () => {
+    const canvas = document.querySelector('${PREVIEW}');
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const w = canvas.width, h = canvas.height;
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(canvas, 0, 0);
+    const d = ctx.getImageData(0, 0, w, h).data;
+    const bg = [d[0], d[1], d[2], d[3]];
+    let l = w, r = -1, t = h, b = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (Math.abs(d[i] - bg[0]) + Math.abs(d[i+1] - bg[1]) + Math.abs(d[i+2] - bg[2]) + Math.abs(d[i+3] - bg[3]) > 24) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; }
+    }
+    return { l, r: r + 1, t, b: b + 1, w, h };
+  })()`;
+  const fixedPoint = (a, b) => {
+    const kx = (b.r - b.l) / (a.r - a.l);
+    const ky = (b.b - b.t) / (a.b - a.t);
+    return {
+      k: (kx + ky) / 2,
+      x: ((b.l - kx * a.l) / (1 - kx) + (b.r - kx * a.r) / (1 - kx)) / 2,
+      y: ((b.t - ky * a.t) / (1 - ky) + (b.b - ky * a.b) / (1 - ky)) / 2,
+    };
+  };
+  const rect2 = await canvasRect();
+  const base = await evaluate(silhouette());
+  console.log(`flat silhouette ${JSON.stringify(base)}`);
+  assert.ok(
+    base.r - base.l > 100 && base.b - base.t > 50,
+    'flat model visible',
+  );
+  for (const [fx, fy] of [
+    [0.7, 0.3],
+    [0.3, 0.7],
+  ]) {
+    await focusCanvas();
+    await keyEvent('f');
+    await settle(200);
+    const before = await evaluate(silhouette());
+    const p = at(rect2, fx, fy);
+    // Six notches (~1.3x): the fixed point is estimated from silhouette edges,
+    // whose error is amplified by 1 / (1 - scale), so a larger scale is steadier.
+    await wheelAt(p, -100, 6);
+    const after = await evaluate(silhouette());
+    const fp = fixedPoint(before, after);
+    const err = Math.hypot(fp.x - (p.x - rect2.x), fp.y - (p.y - rect2.y));
+    console.log(
+      `wheel at (${(p.x - rect2.x).toFixed(0)}, ${(p.y - rect2.y).toFixed(0)}): scale ${fp.k.toFixed(3)}, fixed point (${fp.x.toFixed(1)}, ${fp.y.toFixed(1)}), error ${err.toFixed(2)} px`,
+    );
+    assert.ok(fp.k > 1.2, 'wheel zooms in');
+    assert.ok(
+      err < 5,
+      `zoom to cursor keeps the point under the cursor (${err} px)`,
+    );
+  }
+  await focusCanvas();
+  await keyEvent('f');
+  // Pan first so the target is away from the origin, then +/- and buttons.
+  await keyEvent('ArrowRight', modKeys.shift);
+  await keyEvent('ArrowRight', modKeys.shift);
+  await keyEvent('ArrowUp', modKeys.shift);
+  await settle(200);
+  const centreOf = { x: rect2.w / 2, y: rect2.h / 2 };
+  const zoomActions = {
+    '+ key': () => keyEvent('+'),
+    '= key': () => keyEvent('='),
+    '- key': () => keyEvent('-'),
+    'Zoom in button': () =>
+      evaluate(
+        `document.querySelector('button[aria-label="Zoom in"]').click()`,
+      ),
+    'Zoom out button': () =>
+      evaluate(
+        `document.querySelector('button[aria-label="Zoom out"]').click()`,
+      ),
+  };
+  for (const [name, action] of Object.entries(zoomActions)) {
+    const targetBefore = (await snap()).target;
+    const before = await evaluate(silhouette());
+    await action();
+    await settle(100);
+    const after = await evaluate(silhouette());
+    const fp = fixedPoint(before, after);
+    const err = Math.hypot(fp.x - centreOf.x, fp.y - centreOf.y);
+    console.log(
+      `${name}: scale ${fp.k.toFixed(3)}, fixed point (${fp.x.toFixed(1)}, ${fp.y.toFixed(1)}), distance from centre ${err.toFixed(2)} px`,
+    );
+    assert.ok(Math.abs(fp.k - 1) > 0.05, `${name} zooms`);
+    // Edge-based estimate: ~1 px edge noise is amplified ~4x at scale 1.25;
+    // the exact proof is the unchanged target checked below.
+    assert.ok(err < 5, `${name} keeps the centre fixed (${err} px)`);
+    sameVec((await snap()).target, targetBefore, 1e-9, `${name}: target kept`);
+  }
+  console.log(
+    'PASS wheel zooms to the cursor; +/-, = and buttons stay centred',
+  );
+
+  // Middle-drag and two-finger pinch zoom stay centred (wheel-only cursor zoom).
+  await focusCanvas();
+  await keyEvent('f');
+  await keyEvent('ArrowRight', modKeys.shift);
+  await keyEvent('ArrowUp', modKeys.shift);
+  await settle(200);
+  const beforeMiddle = await snap();
+  const dist = (v) => len(offsetOf(v));
+  await drag({
+    button: 'middle',
+    buttons: 4,
+    from: at(rect2, 0.75, 0.25),
+    to: at(rect2, 0.75, 0.6),
+    steps: 10,
+  });
+  await settle(300);
+  const afterMiddle = await snap();
+  console.log(
+    `middle-drag: distance ${dist(beforeMiddle).toFixed(4)} -> ${dist(afterMiddle).toFixed(4)}, target shift ${len(sub(afterMiddle.target, beforeMiddle.target)).toExponential(2)}`,
+  );
+  assert.ok(
+    Math.abs(dist(afterMiddle) - dist(beforeMiddle)) > 0.02,
+    'middle-drag zooms',
+  );
+  sameVec(
+    afterMiddle.target,
+    beforeMiddle.target,
+    1e-9,
+    'middle-drag zoom stays centred',
+  );
+  await cdp('Emulation.setTouchEmulationEnabled', {
+    enabled: true,
+    maxTouchPoints: 2,
+  });
+  await focusCanvas();
+  await keyEvent('f');
+  await keyEvent('ArrowRight', modKeys.shift);
+  await settle(200);
+  const beforePinch = await snap();
+  const touch = (type, spread) =>
+    cdp('Input.dispatchTouchEvent', {
+      type,
+      touchPoints:
+        type === 'touchEnd'
+          ? []
+          : [
+              {
+                id: 1,
+                x: at(rect2, 0.75, 0.25).x - spread,
+                y: at(rect2, 0.75, 0.25).y,
+              },
+              {
+                id: 2,
+                x: at(rect2, 0.75, 0.25).x + spread,
+                y: at(rect2, 0.75, 0.25).y,
+              },
+            ],
+    });
+  await touch('touchStart', 30);
+  for (let spread = 40; spread <= 120; spread += 10) {
+    await touch('touchMove', spread);
+    await delay(30);
+  }
+  await touch('touchEnd', 0);
+  await settle(300);
+  const afterPinch = await snap();
+  console.log(
+    `pinch: distance ${dist(beforePinch).toFixed(4)} -> ${dist(afterPinch).toFixed(4)}, target shift ${len(sub(afterPinch.target, beforePinch.target)).toExponential(2)}`,
+  );
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+  assert.ok(dist(afterPinch) < dist(beforePinch) - 0.02, 'pinch zooms in');
+  // OrbitControls' two-finger gesture also pans by a stale-pointer jitter
+  // (~4e-3 here). Zooming to the pinch point (0.25 of the width off-centre)
+  // would move the target by ~0.2, so 0.02 separates the two cases.
+  sameVec(
+    afterPinch.target,
+    beforePinch.target,
+    0.02,
+    'pinch zoom stays centred',
+  );
+  console.log(
+    'PASS middle-drag and pinch zoom stay centred (cursor zoom is wheel only)',
+  );
+
+  // Reset after a Default Size edit equals a fresh preview at that size.
+  await upload(armsZip);
+  await wait(readyTag, 'arms preview ready for Default Size');
+  await setNum('Default Size', '2');
+  await focusCanvas();
+  await drag({ from: at(rect, 0.5, 0.5), to: at(rect, 0.58, 0.46) });
+  await drag({
+    modifiers: modKeys.shift,
+    from: at(rect, 0.5, 0.5),
+    to: at(rect, 0.46, 0.54),
+  });
+  await keyEvent('+');
+  await keyEvent('f');
+  await settle(300);
+  const resetAtTwo = await canvasImage();
+  const resetViewAtTwo = await snap();
+  await upload(armsZip);
+  await wait(readyTag, 'fresh arms preview at Default Size 2');
+  await settle(300);
+  assert.equal(
+    await canvasImage(),
+    resetAtTwo,
+    'reset after a Default Size edit equals a fresh preview at that size',
+  );
+  assert.deepEqual(
+    await snap(),
+    resetViewAtTwo,
+    'same pose as a fresh preview',
+  );
+  await setNum('Default Size', '1');
+  console.log('PASS reset after a Default Size edit matches a fresh preview');
+
+  // Visibility bound with a nonzero Model Position, Default Size and zoom:
+  // extreme drags, key repeats and wheel zoom never lose the model.
+  // Size 0.6 keeps the fitted camera outside the model so the background
+  // pixel (0, 0) is a valid reference.
+  await setNum('Default Size', '0.6');
+  await setNum('Position X', '0.6');
+  await setNum('Position Y', '-0.4');
+  await focusCanvas();
+  await keyEvent('f');
+  await settle(300);
+  const offsetFresh = await modelPixels();
+  assert.ok(
+    offsetFresh > 2000,
+    `offset model visible when fitted (${offsetFresh})`,
+  );
+  const corners = [
+    [0.95, 0.95, 0.05, 0.05],
+    [0.05, 0.95, 0.95, 0.05],
+    [0.05, 0.05, 0.95, 0.95],
+    [0.95, 0.05, 0.05, 0.95],
+  ];
+  const bounded = {};
+  for (const [label, notches, delta] of [
+    ['fitted zoom', 0, 0],
+    ['zoomed in', 60, -120],
+    ['zoomed out', 80, 120],
+  ]) {
+    await focusCanvas();
+    await keyEvent('f');
+    if (notches) await wheelAt(at(rect, 0.8, 0.2), delta, notches);
+    const lows = [];
+    for (const [x0, y0, x1, y1] of corners) {
+      for (let i = 0; i < 4; i++)
+        await drag({
+          modifiers: modKeys.shift,
+          from: at(rect, x0, y0),
+          to: at(rect, x1, y1),
+          steps: 3,
+        });
+      for (let i = 0; i < 25; i++)
+        await keyEvent(i % 2 ? 'ArrowUp' : 'ArrowLeft', modKeys.shift);
+      await settle(400);
+      lows.push(await modelPixels());
+    }
+    bounded[label] = Math.min(...lows);
+    console.log(
+      `${label}: model pixels after extreme drags to each corner ${JSON.stringify(lows)}; target ${JSON.stringify((await snap()).target)}`,
+    );
+    assert.ok(
+      bounded[label] > 300,
+      `${label}: the model stays on screen after extreme pans (${bounded[label]} px)`,
+    );
+  }
+  // A wheel zoom at a corner while panned to the limit cannot lose it either.
+  await focusCanvas();
+  await keyEvent('f');
+  for (let i = 0; i < 4; i++)
+    await drag({
+      modifiers: modKeys.shift,
+      from: at(rect, 0.9, 0.9),
+      to: at(rect, 0.05, 0.05),
+      steps: 3,
+    });
+  await wheelAt(at(rect, 0.95, 0.95), -120, 40);
+  const cornerZoom = await modelPixels();
+  console.log(
+    `wheel zoom into a corner at the pan limit: ${cornerZoom} model pixels`,
+  );
+  assert.ok(cornerZoom > 300, 'wheel zoom at the pan limit keeps the model');
+  await focusCanvas();
+  await keyEvent('f');
+  assert.equal(
+    await modelPixels(),
+    offsetFresh,
+    'reset recovers the fitted view',
+  );
+  await setNum('Position X', '0');
+  await setNum('Position Y', '0');
+  await setNum('Default Size', '1');
+  console.log(
+    'PASS the model stays visible with Model Position, Default Size and zoom',
+  );
+
+  // Generate after panning: the output follows the panned preview.
+  // Later uploads replaced the canvas; identity is tracked from this preview.
+  await evaluate(
+    `(() => { const canvas = document.querySelector('${PREVIEW}'); window.__vcCanvas = canvas; window.__vcGl = canvas.getContext('webgl2') ?? canvas.getContext('webgl'); })()`,
+  );
+  if (!(await evaluate(`${transparentBox}.checked`)))
+    await evaluate(`${transparentBox}.click()`);
+  await settle(300);
+  await focusCanvas();
+  await keyEvent('f');
+  await drag({
+    modifiers: modKeys.shift,
+    from: at(rect, 0.5, 0.5),
+    to: at(rect, 0.56, 0.47),
+  });
+  await keyEvent('ArrowLeft');
+  await settle();
+  const pannedView = await snap();
+  assert.ok(len(pannedView.target) > 0.02, 'preview is panned before Generate');
+  await evaluate(`window.snapshot = ${captureExpr}`);
+  await evaluate("document.querySelector('.mti-button--primary').click()");
+  await wait(
+    `!!document.querySelector('a[download$=".png"]')`,
+    'generation after pan',
+    120000,
+  );
+  const panned = await evaluate(compareExpr);
+  assertTransfer('after pan', panned);
+  assert.equal(
+    await evaluate(vcIdentity),
+    true,
+    'same canvas/context after Generate',
+  );
+  // The same output compared with the reset (unpanned) preview must differ.
+  await focusCanvas();
+  await keyEvent('f');
+  await settle(300);
+  await evaluate(`window.snapshot = ${captureExpr}`);
+  const unpanned = await evaluate(compareExpr);
+  console.log(
+    `panned vs PNG: IoU ${panned.iou.toFixed(3)} (target ${JSON.stringify(pannedView.target)}); reset preview vs same PNG: IoU ${unpanned.iou.toFixed(3)}`,
+  );
+  assert.ok(
+    unpanned.iou < panned.iou - 0.02,
+    'the PNG follows the panned view, not the initial one',
+  );
+  console.log(
+    'PASS Generate after pan matches the panned preview; PNG == GIF frame 0',
+  );
   await evaluate(`localStorage.removeItem('appConfig')`);
   await cdp('Emulation.setEmulatedMedia', { features: [] });
   // Use a separate document with no pre-existing React root. The real App is

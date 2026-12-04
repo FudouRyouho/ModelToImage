@@ -8,6 +8,13 @@ import { computeOutputGate } from '~/utils/outputGate';
 import { buildModelRig } from '~/utils/modelRig';
 import { applyClearState, resolveClearState } from '~/utils/sceneBackground';
 import { frameAngle } from '~/utils/turntable';
+import {
+  applyViewerDefaults,
+  clampToSphere,
+  initialPose,
+  targetBound,
+  wheelZoomToCursor,
+} from '~/utils/viewerControls';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 export const PREVIEW_RENDERER_MESSAGE =
@@ -90,6 +97,8 @@ export class SceneManager {
 
   private controls: OrbitControls | null = null;
 
+  private wheelZoom: ReturnType<typeof wheelZoomToCursor> | null = null;
+
   private currentObject: THREE.Object3D | null = null;
 
   private modelHolder: THREE.Group | null = null;
@@ -122,11 +131,14 @@ export class SceneManager {
     this.camera = this.setupCamera();
     this.renderer = this.setupRenderer(canvas, isPreview, interactive);
     if (interactive) {
+      // Registered before OrbitControls so it runs before its wheel listener.
+      this.wheelZoom = wheelZoomToCursor(canvas);
       this.controls = new OrbitControls(this.camera, canvas);
+      this.wheelZoom.attach(this.controls);
       const options = config.scene.orbitControls;
       this.controls.enableRotate = options.enableRotate;
       this.controls.enableZoom = options.enableZoom;
-      this.controls.enablePan = false;
+      applyViewerDefaults(this.controls);
       this.controls.zoomSpeed = options.zoomSpeed;
       this.controls.rotateSpeed = options.rotateSpeed;
       this.controls.minPolarAngle = options.minPolarAngle;
@@ -174,14 +186,53 @@ export class SceneManager {
     this.camera.lookAt(view.target.x, view.target.y, view.target.z);
     if (this.controls) {
       this.controls.target.set(view.target.x, view.target.y, view.target.z);
-      this.controls.update();
+      this.refreshControls();
     }
   }
 
   updateControls(): void {
     if (this.controls && !this.isDisposed) {
-      this.controls.update();
+      this.updateAndClamp();
     }
+  }
+
+  /** Damping follows prefers-reduced-motion; pending inertia is not replayed. */
+  setDamping(enabled: boolean): void {
+    if (this.controls) this.controls.enableDamping = enabled;
+  }
+
+  /**
+   * Moves camera and target together by fractions of the view height
+   * (+x camera-right, +y camera-up), keeping the view direction.
+   */
+  pan(x: number, y: number): void {
+    if (!this.controls || !this.controls.enablePan || this.isDisposed) return;
+    const distance = this.camera.position.distanceTo(this.controls.target);
+    const height =
+      2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const delta = new THREE.Vector3(x, 0, 0)
+      .applyQuaternion(this.camera.quaternion)
+      .addScaledVector(
+        new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion),
+        y,
+      )
+      .multiplyScalar(height);
+    this.camera.position.add(delta);
+    this.controls.target.add(delta);
+    this.updateAndClamp();
+  }
+
+  /**
+   * Restores the fitted pose of the current model and preview aspect. Pending
+   * damping inertia is flushed first so nothing moves after the reset.
+   */
+  resetView(): void {
+    if (!this.controls || this.isDisposed) return;
+    const damping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.refreshControls();
+    this.controls.enableDamping = damping;
+    this.fitCamera();
   }
 
   orbit(horizontal: number, vertical: number): void {
@@ -203,7 +254,7 @@ export class SceneManager {
     this.camera.position
       .copy(this.controls.target)
       .add(offset.setFromSpherical(spherical));
-    this.controls.update();
+    this.updateAndClamp();
   }
 
   zoom(factor: number): void {
@@ -217,7 +268,7 @@ export class SceneManager {
     this.camera.position
       .copy(this.controls.target)
       .add(offset.setLength(distance));
-    this.controls.update();
+    this.updateAndClamp();
   }
 
   render(): void {
@@ -405,6 +456,7 @@ export class SceneManager {
       }
     });
 
+    this.wheelZoom?.dispose();
     this.controls?.dispose();
     this.discard();
     this.scene.clear();
@@ -449,6 +501,63 @@ export class SceneManager {
     ) {
       applyClearState(this.renderer, resolveClearState(this.config));
     }
+  }
+
+  // OrbitControls update that also disarms the wheel-only cursor zoom.
+  private refreshControls(): void {
+    if (!this.controls) return;
+    this.controls.update();
+    this.controls.zoomToCursor = false;
+  }
+
+  // The orbit target stays within targetBound() of the model, so the model's
+  // bounding sphere always overlaps the view at the current zoom; the camera
+  // slides with the target to keep the view direction and distance.
+  private updateAndClamp(): void {
+    const controls = this.controls;
+    if (!controls) return;
+    this.refreshControls();
+    const target = controls.target;
+    const center = this.modelCenter();
+    const bound = targetBound({
+      center,
+      radius: this.modelBoundingRadius(),
+      distance: this.camera.position.distanceTo(target),
+      fovDeg: this.camera.fov,
+      aspect: this.camera.aspect,
+    });
+    const clamped = clampToSphere(target, bound, center);
+    if (
+      clamped.x === target.x &&
+      clamped.y === target.y &&
+      clamped.z === target.z
+    )
+      return;
+    this.camera.position.add(
+      new THREE.Vector3(
+        clamped.x - target.x,
+        clamped.y - target.y,
+        clamped.z - target.z,
+      ),
+    );
+    target.set(clamped.x, clamped.y, clamped.z);
+    this.refreshControls();
+  }
+
+  // World position of the model (follows Model Position and the live turntable).
+  private modelCenter(): THREE.Vector3 {
+    if (this.modelHolder) {
+      this.modelHolder.updateWorldMatrix(true, false);
+      return this.modelHolder.getWorldPosition(new THREE.Vector3());
+    }
+    const { x, y, z } = this.config.model.position;
+    return new THREE.Vector3(x, y, z);
+  }
+
+  private modelBoundingRadius(): number {
+    return (
+      (this.modelRadius ?? Math.sqrt(3) / 2) * this.config.model.defaultSize
+    );
   }
 
   // The preview keeps the camera pose but widens its vertical FOV so the whole
@@ -577,8 +686,13 @@ export class SceneManager {
       this.camera.aspect,
       { ...this.config.model, radius: this.modelRadius },
     );
-    const origin = new THREE.Vector3(0, 0, 0);
-    this.camera.position.set(0, 0, framing.distance);
+    const pose = initialPose(framing.distance);
+    const origin = new THREE.Vector3(
+      pose.target.x,
+      pose.target.y,
+      pose.target.z,
+    );
+    this.camera.position.set(pose.position.x, pose.position.y, pose.position.z);
     this.camera.near = framing.near;
     this.camera.far = framing.far;
     this.camera.lookAt(origin);
@@ -586,7 +700,7 @@ export class SceneManager {
       this.controls.minDistance = framing.minDistance;
       this.controls.maxDistance = framing.maxDistance;
       this.controls.target.copy(origin);
-      this.controls.update();
+      this.refreshControls();
     }
     this.camera.updateProjectionMatrix();
   }
