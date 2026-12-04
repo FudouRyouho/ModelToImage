@@ -196,6 +196,7 @@ export default function SingleModelWorkflow() {
                 setResult(null);
                 setMode('model');
                 updateErrors({ type: 'reset' });
+                setRendererFailed(false);
                 setStage('');
                 event.target.value = '';
               }}
