@@ -785,6 +785,34 @@ try {
     );
     assertTransfer(label, await evaluate(compareExpr), aspect);
   };
+  const colorEvents = (hex) =>
+    evaluate(`(() => {
+    const input = document.querySelector('.mti-settings input[type=color]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(hex)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const transparentBox = `[...document.querySelectorAll('.mti-settings input[type=checkbox]')].find(i => [...i.labels].some(l => l.textContent.trim() === 'Transparent PNG background'))`;
+  const closeNotification = async () => {
+    await wait(
+      `!!document.querySelector('[role=alert] button[aria-label="Cerrar"]')`,
+      'notification',
+    );
+    await evaluate(
+      `document.querySelector('[role=alert] button[aria-label="Cerrar"]').click()`,
+    );
+    await wait(
+      `!document.querySelector('[role=alert]')`,
+      'notification closed',
+    );
+  };
+  // The earlier view-transfer and silhouette checks measure alpha, so they run
+  // with a transparent PNG background; the background block below resets it.
+  await evaluate(
+    `document.querySelectorAll('.mti-settings details').forEach(detail => detail.open = true)`,
+  );
+  await evaluate(`${transparentBox}.click()`);
+  assert.equal(await evaluate(`${transparentBox}.checked`), true);
   const beforeWheel = await canvasImage();
   const point = await evaluate(
     `(() => { const r = document.querySelector('canvas[aria-label="Interactive model preview"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
@@ -957,14 +985,14 @@ try {
   );
   // Contrast of the gate lines on black, white and mid-gray backgrounds:
   // the best of the white (difference) line and the black edges must reach 3:1.
+  await evaluate(`${transparentBox}.click()`);
   for (const [name, color] of [
     ['black', '#000000'],
     ['white', '#ffffff'],
     ['mid-gray', '#808080'],
   ]) {
-    await evaluate(
-      `document.querySelector('.mti-stage').style.background = ${JSON.stringify(color)}`,
-    );
+    // The canvas is opaque, so the contrast backdrop is the Background setting.
+    await colorEvents(color);
     await delay(300);
     const shot = (await cdp('Page.captureScreenshot', { format: 'png' })).data;
     const contrast = await evaluate(`(async () => {
@@ -988,7 +1016,11 @@ try {
     assert.ok(contrast.inView, `${name}: gate is fully inside the viewport`);
     assert.ok(contrast.best >= 3, `${name}: gate contrast ${contrast.best}`);
   }
-  await evaluate(`document.querySelector('.mti-stage').style.background = ''`);
+  await evaluate(
+    `document.querySelector('.mti-settings button[aria-label="Reset Background"]').click()`,
+  );
+  await closeNotification();
+  await evaluate(`${transparentBox}.click()`);
   await cdp('Emulation.setEmulatedMedia', {
     features: [{ name: 'forced-colors', value: 'active' }],
   });
@@ -1289,6 +1321,387 @@ try {
   await wait(
     "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
     'ready after model rig checks',
+  );
+  // --- Scene background color + transparent PNG option (T5 / slice H) ---
+  // Measured through the public UI: preview canvas pixels, the downloaded PNG
+  // and every decoded GIF frame. The gate overlay is DOM, never in the canvas.
+  const PREVIEW = 'canvas[aria-label="Interactive model preview"]';
+  await evaluate(
+    `document.querySelectorAll('.mti-settings details').forEach(detail => detail.open = true)`,
+  );
+  await evaluate(`window.mtiBg = (() => {
+    const load = async src => { const i = new Image(); i.src = src; await i.decode(); return i; };
+    const draw = source => { const w = source.naturalWidth ?? source.displayWidth ?? source.width, h = source.naturalHeight ?? source.displayHeight ?? source.height; const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(source, 0, 0); return { ctx, w, h }; };
+    const corners = source => { const { ctx, w, h } = draw(source); return [[1, 1], [w - 2, 1], [1, h - 2], [w - 2, h - 2]].map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]); };
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return {
+      previewUrl: async () => { await frame(); return document.querySelector('${PREVIEW}').toDataURL(); },
+      preview: async () => corners(await load(await window.mtiBg.previewUrl())),
+      png: async () => corners(await load(document.querySelector('a[download$=".png"]').href)),
+      gif: async () => {
+        const bytes = await (await fetch(document.querySelector('a[download$=".gif"]').href)).arrayBuffer();
+        const decoder = new ImageDecoder({ data: bytes, type: 'image/gif' });
+        await decoder.tracks.ready;
+        const out = [];
+        for (let i = 0; i < decoder.tracks.selectedTrack.frameCount; i++) {
+          const { image } = await decoder.decode({ frameIndex: i });
+          out.push(corners(image));
+          image.close();
+        }
+        return out;
+      },
+      // Share of the model's opaque pixels in "before" that are unchanged in "after".
+      sameModel: async (beforeUrl, afterUrl, bg) => {
+        const a = draw(await load(beforeUrl)), b = draw(await load(afterUrl));
+        const da = a.ctx.getImageData(0, 0, a.w, a.h).data, db = b.ctx.getImageData(0, 0, b.w, b.h).data;
+        let model = 0, same = 0;
+        for (let p = 0; p < da.length; p += 4) {
+          if (da[p + 3] !== 255 || Math.max(Math.abs(da[p] - bg[0]), Math.abs(da[p + 1] - bg[1]), Math.abs(da[p + 2] - bg[2])) < 60) continue;
+          model++;
+          if (db[p + 3] === 255 && Math.abs(da[p] - db[p]) <= 6 && Math.abs(da[p + 1] - db[p + 1]) <= 6 && Math.abs(da[p + 2] - db[p + 2]) <= 6) same++;
+        }
+        return { model, same };
+      },
+    };
+  })()`);
+  const checkerboard = () =>
+    evaluate(
+      `getComputedStyle(document.querySelector('${PREVIEW}')).backgroundImage.includes('linear-gradient')`,
+    );
+  const near = (pixel, rgb, alpha, label) => {
+    for (let c = 0; c < 3; c++)
+      assert.ok(
+        Math.abs(pixel[c] - rgb[c]) <= 1,
+        `${label}: channel ${c} is ${pixel[c]}, expected ${rgb[c]} (${pixel})`,
+      );
+    assert.equal(pixel[3], alpha, `${label}: alpha ${pixel}`);
+  };
+  const waitPreviewCorner = async (rgb, alpha, label) => {
+    let corners;
+    for (let i = 0; i < 50; i++) {
+      corners = await evaluate('window.mtiBg.preview()');
+      if (
+        corners.every(
+          (p) =>
+            p[3] === alpha &&
+            p
+              .slice(0, 3)
+              .every((v, c) => alpha === 0 || Math.abs(v - rgb[c]) <= 1),
+        )
+      )
+        return corners;
+      await delay(100);
+    }
+    throw new Error(`${label}: preview corners ${JSON.stringify(corners)}`);
+  };
+  const readyTag =
+    "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')";
+  const generateOutputs = async (label) => {
+    await upload(valid);
+    await wait(readyTag, `${label} preview ready`);
+    await evaluate("document.querySelector('.mti-button--primary').click()");
+    await wait(
+      `!!document.querySelector('a[download$=".png"]')`,
+      `${label} generation`,
+      120000,
+    );
+    return {
+      png: await evaluate('window.mtiBg.png()'),
+      gif: await evaluate('window.mtiBg.gif()'),
+    };
+  };
+  const assertOutputs = ({ png, gif }, rgb, pngAlpha, label) => {
+    png.forEach((p, i) => near(p, rgb, pngAlpha, `${label} PNG corner ${i}`));
+    assert.ok(gif.length >= 2, `${label}: GIF decoded ${gif.length} frames`);
+    gif.forEach((frame, f) =>
+      frame.forEach((p, i) =>
+        near(p, rgb, 255, `${label} GIF frame ${f} corner ${i}`),
+      ),
+    );
+    console.log(
+      `measured ${label}: PNG corner ${JSON.stringify(png[0])}, GIF ${gif.length} frames, frame0 corner ${JSON.stringify(gif[0][0])}, worst GIF channel error ${Math.max(...gif.flatMap((f) => f.flatMap((p) => [0, 1, 2].map((c) => Math.abs(p[c] - rgb[c])))))}`,
+    );
+  };
+
+  // Default: the configured #112233 is a real opaque color.
+  await evaluate(
+    `document.querySelector('.mti-settings button[aria-label="Reset Transparent PNG background"]').click()`,
+  );
+  await closeNotification();
+  await evaluate(
+    `document.querySelector('.mti-settings button[aria-label="Reset Background"]').click()`,
+  );
+  await closeNotification();
+  assert.equal(
+    await evaluate(
+      `document.querySelector('.mti-settings input[type=color]').value`,
+    ),
+    '#112233',
+  );
+  assert.equal(
+    await evaluate(`${transparentBox}.checked`),
+    false,
+    'transparent is off by default',
+  );
+  assert.equal(
+    await evaluate(
+      `${transparentBox}.getAttribute('aria-describedby') && document.getElementById(${transparentBox}.getAttribute('aria-describedby')).textContent`,
+    ),
+    'GIF is always opaque',
+  );
+  const defaultCorners = await waitPreviewCorner(
+    [0x11, 0x22, 0x33],
+    255,
+    'default preview',
+  );
+  console.log(
+    'measured default preview corners',
+    JSON.stringify(defaultCorners),
+  );
+  assert.equal(await checkerboard(), false, 'no checkerboard while opaque');
+  const defaultOutputs = await generateOutputs('default');
+  assertOutputs(defaultOutputs, [0x11, 0x22, 0x33], 255, 'default #112233');
+  console.log(
+    'PASS default background is the opaque #112233 in preview, PNG and every GIF frame',
+  );
+
+  // Changing the color updates the live preview without recreating anything.
+  const previewIdentity = `(() => { const canvases = document.querySelectorAll('${PREVIEW}'); const canvas = canvases[0]; const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl'); return { count: canvases.length, same: canvas === window.__cv, ctx: gl === window.__gl, lost: gl.isContextLost(), blobFetches: window.__blobFetches }; })()`;
+  await upload(valid);
+  await wait(readyTag, 'preview ready before identity tagging');
+  await evaluate(`(() => {
+    const canvas = document.querySelector('${PREVIEW}');
+    window.__cv = canvas;
+    window.__gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    window.__blobFetches = 0;
+    window.__fetchReal = window.fetch.bind(window);
+    window.fetch = (...args) => { if ((args[0] instanceof Request ? args[0].url : String(args[0])).startsWith('blob:')) window.__blobFetches++; return window.__fetchReal(...args); };
+  })()`);
+  await evaluate(`window.__before = window.mtiBg.previewUrl()`);
+  const beforeUrl = await evaluate('window.__before');
+  await colorEvents('#336699');
+  await waitPreviewCorner([0x33, 0x66, 0x99], 255, 'changed color preview');
+  assert.deepEqual(
+    await evaluate(previewIdentity),
+    { count: 1, same: true, ctx: true, lost: false, blobFetches: 0 },
+    'color change keeps canvas, context and loaded model',
+  );
+  const afterUrl = await evaluate('window.mtiBg.previewUrl()');
+  const moved = await evaluate(
+    `window.mtiBg.sameModel(${JSON.stringify(beforeUrl)}, ${JSON.stringify(afterUrl)}, [0x11, 0x22, 0x33])`,
+  );
+  console.log(
+    'camera/model unchanged after color change',
+    JSON.stringify(moved),
+  );
+  assert.ok(
+    moved.model > 500 && moved.same / moved.model > 0.97,
+    `color change must not move the camera ${JSON.stringify(moved)}`,
+  );
+  assertOutputs(
+    await generateOutputs('changed'),
+    [0x33, 0x66, 0x99],
+    255,
+    'changed #336699',
+  );
+  console.log('PASS changing Background updates preview, PNG and GIF');
+
+  // Transparent PNG: preview checkerboard + alpha 0, PNG alpha 0, GIF opaque.
+  await upload(valid);
+  await wait(readyTag, 'preview ready before transparent');
+  await evaluate(`(() => {
+    const canvas = document.querySelector('${PREVIEW}');
+    window.__cv = canvas;
+    window.__gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    window.__blobFetches = 0;
+  })()`);
+  const opaqueUrl = await evaluate('window.mtiBg.previewUrl()');
+  await evaluate(`${transparentBox}.focus()`);
+  await cdp('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: ' ',
+    code: 'Space',
+    text: ' ',
+  });
+  await cdp('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: ' ',
+    code: 'Space',
+  });
+  assert.equal(
+    await evaluate(`${transparentBox}.checked`),
+    true,
+    'Space toggles the checkbox',
+  );
+  await waitPreviewCorner([0, 0, 0], 0, 'transparent preview');
+  assert.equal(
+    await checkerboard(),
+    true,
+    'checkerboard shows while transparent',
+  );
+  assert.deepEqual(
+    await evaluate(previewIdentity),
+    { count: 1, same: true, ctx: true, lost: false, blobFetches: 0 },
+    'checkbox toggle keeps canvas, context and loaded model',
+  );
+  const transparentUrl = await evaluate('window.mtiBg.previewUrl()');
+  const unmoved = await evaluate(
+    `window.mtiBg.sameModel(${JSON.stringify(opaqueUrl)}, ${JSON.stringify(transparentUrl)}, [0x33, 0x66, 0x99])`,
+  );
+  console.log('camera/model unchanged after toggle', JSON.stringify(unmoved));
+  assert.ok(
+    unmoved.model > 500 && unmoved.same / unmoved.model > 0.97,
+    `toggle must not move the camera ${JSON.stringify(unmoved)}`,
+  );
+  // The checkerboard follows the theme.
+  const checkerColors = async (scheme) => {
+    await cdp('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-color-scheme', value: scheme }],
+    });
+    await delay(100);
+    return evaluate(
+      `(() => { const s = getComputedStyle(document.querySelector('${PREVIEW}')); return s.backgroundColor + '|' + s.backgroundImage; })()`,
+    );
+  };
+  const lightChecker = await checkerColors('light');
+  const darkChecker = await checkerColors('dark');
+  await cdp('Emulation.setEmulatedMedia', { features: [] });
+  assert.notEqual(lightChecker, darkChecker, 'checkerboard is theme-aware');
+  // Held load: changes made while the model loads apply once ready.
+  await evaluate(`(() => {
+    window.__held = [];
+    window.__fetchHold = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await window.__fetchReal(...args);
+      if ((args[0] instanceof Request ? args[0].url : String(args[0])).startsWith('blob:')) await new Promise(resolve => window.__held.push(resolve));
+      return response;
+    };
+  })()`);
+  await upload(cubeZips.unit);
+  await wait(
+    'window.__held.length === 1',
+    'preview load held for background edits',
+  );
+  await colorEvents('#884422');
+  await evaluate(`${transparentBox}.click()`);
+  await evaluate(`window.fetch = window.__fetchReal; window.__held.shift()()`);
+  await wait(readyTag, 'held preview ready');
+  await waitPreviewCorner([0x88, 0x44, 0x22], 255, 'held change preview');
+  assert.equal(
+    await checkerboard(),
+    false,
+    'held toggle applied: checkerboard off',
+  );
+  console.log(
+    'PASS color and checkbox changes during a held load apply when ready',
+  );
+  await colorEvents('#336699');
+  await evaluate(`${transparentBox}.click()`);
+  assert.equal(await evaluate(`${transparentBox}.checked`), true);
+  const transparentOutputs = await (async () => {
+    await evaluate("document.querySelector('.mti-button--primary').click()");
+    await wait(
+      `${transparentBox}.matches(":disabled")`,
+      'checkbox disabled while generating',
+    );
+    await wait(
+      `!!document.querySelector('a[download$=".png"]')`,
+      'transparent generation',
+      120000,
+    );
+    return {
+      png: await evaluate('window.mtiBg.png()'),
+      gif: await evaluate('window.mtiBg.gif()'),
+    };
+  })();
+  transparentOutputs.png.forEach((p, i) =>
+    assert.equal(p[3], 0, `transparent PNG corner ${i} alpha ${p}`),
+  );
+  transparentOutputs.gif.forEach((frame, f) =>
+    frame.forEach((p, i) =>
+      near(
+        p,
+        [0x33, 0x66, 0x99],
+        255,
+        `transparent GIF frame ${f} corner ${i}`,
+      ),
+    ),
+  );
+  console.log(
+    'measured transparent PNG corner',
+    JSON.stringify(transparentOutputs.png[0]),
+    'GIF frame0 corner',
+    JSON.stringify(transparentOutputs.gif[0][0]),
+  );
+  console.log(
+    'PASS transparent checkbox keeps PNG transparent and the GIF opaque',
+  );
+
+  // Reset restores the default; the stage is opaque again.
+  await evaluate(
+    `document.querySelector('.mti-settings button[aria-label="Reset Transparent PNG background"]').click()`,
+  );
+  await closeNotification();
+  assert.equal(
+    await evaluate(`${transparentBox}.checked`),
+    false,
+    'reset unchecks transparent',
+  );
+  await evaluate(
+    `document.querySelector('.mti-settings button[aria-label="Reset Background"]').click()`,
+  );
+  await closeNotification();
+  assert.equal(
+    await evaluate(
+      `document.querySelector('.mti-settings input[type=color]').value`,
+    ),
+    '#112233',
+  );
+  console.log('PASS resets restore #112233 and opaque PNG');
+
+  // Persistence round trip; loading must not rewrite storage.
+  await colorEvents('#336699');
+  await evaluate(`${transparentBox}.click()`);
+  const stored = await evaluate(`localStorage.getItem('appConfig')`);
+  assert.equal(JSON.parse(stored).output.transparentBackground, true);
+  assert.equal(JSON.parse(stored).scene.background, 0x336699);
+  await cdp('Page.reload');
+  await wait("!!document.querySelector('#model-zip')", 'SPA reload');
+  await wait(`!!${transparentBox}`, 'settings after reload');
+  await evaluate(
+    `document.querySelectorAll('.mti-settings details').forEach(detail => detail.open = true)`,
+  );
+  assert.equal(
+    await evaluate(`localStorage.getItem('appConfig')`),
+    stored,
+    'loading does not rewrite storage',
+  );
+  assert.equal(
+    await evaluate(`${transparentBox}.checked`),
+    true,
+    'transparent survives reload',
+  );
+  assert.equal(
+    await evaluate(
+      `document.querySelector('.mti-settings input[type=color]').value`,
+    ),
+    '#336699',
+  );
+  await evaluate(
+    `document.querySelector('.mti-settings button[aria-label="Reset Transparent PNG background"]').click()`,
+  );
+  await closeNotification();
+  await evaluate(
+    `document.querySelector('.mti-settings button[aria-label="Reset Background"]').click()`,
+  );
+  await closeNotification();
+  assert.equal(
+    JSON.parse(await evaluate(`localStorage.getItem('appConfig')`)).output
+      .transparentBackground,
+    false,
+  );
+  console.log(
+    'PASS background and transparency persist across reload without rewriting storage',
   );
   // Use a separate document with no pre-existing React root. The real App is
   // mounted once here and explicitly unmounted for lifecycle assertions.

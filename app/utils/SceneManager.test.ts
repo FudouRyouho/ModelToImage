@@ -252,7 +252,10 @@ void test('interactive preview widens its FOV to contain the output gate without
   const manager = Object.assign(Object.create(SceneManager.prototype), {
     isDisposed: false,
     rendererReleased: false,
-    renderer: { setSize: (...args: unknown[]) => calls.push(args) },
+    renderer: {
+      setSize: (...args: unknown[]) => calls.push(args),
+      setClearColor() {},
+    },
     controls: { target: new THREE.Vector3(), update() {} },
     camera,
     config: {
@@ -272,4 +275,27 @@ void test('interactive preview widens its FOV to contain the output gate without
   });
   assert.equal(camera.fov, 75);
   assert.ok(camera.position.equals(before));
+});
+
+void test('updateConfig re-applies the clear color and alpha to a live renderer', () => {
+  const calls: { hex: number; alpha: number }[] = [];
+  const manager = scene();
+  Object.assign(manager, {
+    rendererReleased: false,
+    renderer: {
+      setSize() {},
+      setClearColor: (color: THREE.Color, alpha: number) =>
+        calls.push({ hex: color.getHex(), alpha }),
+    },
+  });
+  manager.updateConfig({
+    scene: { ...defaultConfig.scene, background: 0x445566 },
+  });
+  manager.updateConfig({
+    output: { ...defaultConfig.output, transparentBackground: true },
+  });
+  assert.deepEqual(calls, [
+    { hex: 0x445566, alpha: 1 },
+    { hex: 0x445566, alpha: 0 },
+  ]);
 });

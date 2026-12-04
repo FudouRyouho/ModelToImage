@@ -22,6 +22,7 @@ import {
 import type { RootState } from '~/store/store';
 import NumberInput from './Components/NumberInput';
 import ColorInput from './Components/ColorInput';
+import CheckboxInput from './Components/CheckboxInput';
 import AspectInput from './Components/AspectInput';
 import Vector3Input from './Components/Vector3Input';
 import SettingsCard from './Components/Settings-card';
@@ -64,6 +65,21 @@ const Settings: React.FC = () => {
           notifyOnReset={{
             type: 'success',
             message: 'Scene background color has been reset to default value',
+          }}
+        />
+        <CheckboxInput
+          label="Transparent PNG background"
+          helper="GIF is always opaque"
+          checked={config.output.transparentBackground}
+          onChange={(transparentBackground) =>
+            dispatch(updateOutput({ transparentBackground }))
+          }
+          onReset={() =>
+            dispatch(resetOption({ path: 'output.transparentBackground' }))
+          }
+          notifyOnReset={{
+            type: 'success',
+            message: 'Transparent PNG background has been reset to default',
           }}
         />
       </SettingsCard>
