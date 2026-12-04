@@ -1,18 +1,16 @@
 import type { ColorRepresentation } from 'three';
+// Bump when the persisted shape changes and add a migration in configSlince.
+export const CONFIG_VERSION = 2;
+
 export interface customConfig {
+  version: number;
   camera: {
     fov: number;
-    position: { x: number; y: number; z: number };
-    aspect: number;
+    // null = auto (output width / output height); a number is an override.
+    aspect: number | null;
   };
   scene: {
     background: ColorRepresentation;
-    fog: {
-      color: ColorRepresentation;
-      near: number;
-      far: number;
-      density?: number;
-    };
     orbitControls: {
       enableRotate: boolean;
       enableZoom: boolean;
@@ -52,7 +50,6 @@ export interface customConfig {
   };
 
   model: {
-    scale: { x: number; y: number; z: number };
     position: { x: number; y: number; z: number };
     defaultSize: number;
   };
@@ -63,28 +60,17 @@ export interface customConfig {
     quality: number;
     backgroundColor: number;
   };
-  preview: {
-    width: number;
-    height: number;
-    quality: number;
-    backgroundColor: number;
-  };
   debug: 'complete' | 'none' | 'normal';
 }
 
 export const defaultConfig: customConfig = {
+  version: CONFIG_VERSION,
   camera: {
     fov: 75,
-    position: { x: 0, y: 45, z: 0 },
-    aspect: 1000,
+    aspect: null,
   },
   scene: {
     background: 0x112233,
-    fog: {
-      color: 0xcccccc,
-      near: 50,
-      far: 15,
-    },
     orbitControls: {
       enableRotate: true,
       enableZoom: true,
@@ -121,19 +107,12 @@ export const defaultConfig: customConfig = {
     autoRotate: true,
   },
   model: {
-    scale: { x: 1, y: 1, z: 1 },
     position: { x: 0, y: 0, z: 0 },
     defaultSize: 1,
   },
   output: {
     width: 512,
     height: 512,
-    quality: 10,
-    backgroundColor: 0x000000,
-  },
-  preview: {
-    width: 128,
-    height: 128,
     quality: 10,
     backgroundColor: 0x000000,
   },

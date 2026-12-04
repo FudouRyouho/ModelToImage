@@ -2,7 +2,6 @@ import { useRef, useState, useEffect, useCallback } from 'react';
 import { SceneManager } from '~/utils/SceneManager';
 import type { ModelInfo } from '~/types/models';
 import type { customConfig } from '~/config/customConfig';
-import { IMGGenerator } from '~/utils/GIFGenerator';
 
 export const useScene = (
   model: ModelInfo,
@@ -26,11 +25,7 @@ export const useScene = (
         await sceneManager.loadModel(model);
 
         const frame = await sceneManager.captureFrame();
-        const gifGenerator = new IMGGenerator(config);
-        const previewFrame = await gifGenerator.createPreview(frame);
-
-        const previewUrl = URL.createObjectURL(previewFrame);
-        setPreviewImg(previewUrl);
+        setPreviewImg(frame);
 
         setIsPreviewReady(true);
       } catch (err) {

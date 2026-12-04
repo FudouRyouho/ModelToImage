@@ -3,6 +3,7 @@ import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import type { customConfig } from '~/config/customConfig';
 import type { ModelInfo } from '../types/models';
+import { resolveProjectionAspect } from '~/config/configRanges';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 export const PREVIEW_RENDERER_MESSAGE =
@@ -23,6 +24,21 @@ export class RendererCreationError extends Error {
   }
 }
 
+/**
+ * Camera distance that frames an object of size `maxDim` with margin. Uses the
+ * narrower of the vertical and horizontal FOV, so portrait aspects (< 1) back
+ * off instead of clipping; landscape and square match the vertical-only fit.
+ */
+export const fitDistance = (
+  maxDim: number,
+  vFovDeg: number,
+  aspect: number,
+): number => {
+  const v = vFovDeg * (Math.PI / 180);
+  const h = 2 * Math.atan(Math.tan(v / 2) * aspect);
+  return Math.abs(maxDim / (2 * Math.tan(Math.min(v, h) / 2))) * 2;
+};
+
 export class SceneManager {
   private scene: THREE.Scene;
 
@@ -39,6 +55,12 @@ export class SceneManager {
   private isDisposed: boolean = false;
 
   private rendererReleased: boolean = false;
+
+  private containerSized = false;
+
+  // Set when an interactive model loaded before its container size was known;
+  // the first resize re-fits once so the initial framing uses that aspect.
+  private pendingFitBox: THREE.Box3 | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -82,6 +104,12 @@ export class SceneManager {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.containerSized = true;
+    if (this.pendingFitBox) {
+      const box = this.pendingFitBox;
+      this.pendingFitBox = null;
+      this.adjustCamera(box);
+    }
   }
 
   updateControls(): void {
@@ -315,14 +343,17 @@ export class SceneManager {
   }
 
   private setupCamera(): THREE.PerspectiveCamera {
-    const { fov, position } = this.config.camera;
+    const { fov } = this.config.camera;
+    // The final render uses the output ratio (or the override); an interactive
+    // preview later re-sizes itself from its container in resizePreview().
     const camera = new THREE.PerspectiveCamera(
       fov,
-      window.innerWidth / window.innerHeight,
+      resolveProjectionAspect(this.config),
       0.1,
       1000,
     );
-    camera.position.set(position.x, position.y, position.z);
+    // Placeholder pose; adjustCamera() frames the model once it is loaded.
+    camera.position.set(0, 0, 5);
     camera.lookAt(new THREE.Vector3(0, 0, 0));
     return camera;
   }
@@ -344,9 +375,7 @@ export class SceneManager {
       throw new RendererCreationError(cause, isPreview ? 'preview' : 'render');
     }
 
-    const { width, height, backgroundColor } = isPreview
-      ? this.config.preview
-      : this.config.output;
+    const { width, height, backgroundColor } = this.config.output;
     renderer.setSize(width, height, !interactive);
     renderer.setClearColor(backgroundColor, 0);
 
@@ -415,6 +444,8 @@ export class SceneManager {
 
     object.position.sub(center.multiplyScalar(scale));
     this.adjustCamera(box);
+    this.pendingFitBox =
+      this.controls && !this.containerSized ? box.clone() : null;
 
     object.traverse((child) => {
       if (child instanceof THREE.Mesh) {
@@ -435,11 +466,10 @@ export class SceneManager {
 
     const size = box.getSize(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z);
-    const fovInRadians = fov * (Math.PI / 180);
-    const distance = Math.abs(maxDim / (2 * Math.tan(fovInRadians / 2)));
+    const distance = fitDistance(maxDim, fov, this.camera.aspect);
 
     const center = box.getCenter(new THREE.Vector3());
-    this.camera.position.set(center.x, center.y, distance * 2);
+    this.camera.position.set(center.x, center.y, distance);
     this.camera.lookAt(center);
     if (this.controls) {
       this.controls.target.copy(center);
@@ -449,10 +479,11 @@ export class SceneManager {
   }
 
   private updateCamera(): void {
-    const { fov, position, aspect } = this.config.camera;
-    this.camera.fov = fov;
-    this.camera.aspect = aspect;
-    this.camera.position.set(position.x, position.y, position.z);
+    this.camera.fov = this.config.camera.fov;
+    // An interactive preview keeps the aspect of its container.
+    if (!this.controls) {
+      this.camera.aspect = resolveProjectionAspect(this.config);
+    }
     this.camera.updateProjectionMatrix();
   }
 

@@ -1,0 +1,118 @@
+// Single source of truth for numeric ranges (S5 "practical ranges").
+// Used by the store (load + reducers), Settings/NumberInput and the
+// generation guard. Do not duplicate these literals elsewhere.
+export interface NumericRange {
+  min: number;
+  max: number;
+  step: number;
+  integer: boolean;
+}
+
+export const CONFIG_RANGES = {
+  fov: { min: 20, max: 120, step: 1, integer: false },
+  ambientIntensity: { min: 0, max: 3, step: 0.05, integer: false },
+  directionalIntensity: { min: 0, max: 5, step: 0.1, integer: false },
+  // Optional camera aspect override; null means auto (output ratio).
+  aspect: { min: 0.25, max: 4, step: 0.05, integer: false },
+  totalFrames: { min: 2, max: 360, step: 1, integer: true },
+  fps: { min: 1, max: 60, step: 1, integer: false },
+  outputSize: { min: 16, max: 2048, step: 1, integer: true },
+  // Stored as the gif.js sampling interval: lower is better quality.
+  gifQuality: { min: 1, max: 30, step: 1, integer: true },
+} as const satisfies Record<string, NumericRange>;
+
+export type RangeName = keyof typeof CONFIG_RANGES;
+
+export const clampToRange = (
+  range: NumericRange,
+  value: unknown,
+  fallback: number,
+): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  const v = range.integer ? Math.round(value) : value;
+  return Math.min(range.max, Math.max(range.min, v));
+};
+
+export const isInRange = (range: NumericRange, value: unknown): boolean =>
+  typeof value === 'number' &&
+  Number.isFinite(value) &&
+  value >= range.min &&
+  value <= range.max &&
+  (!range.integer || Number.isInteger(value));
+
+// UI shows GIF quality as higher = better; storage keeps gif.js semantics.
+const GIF_QUALITY_FLIP = CONFIG_RANGES.gifQuality.max + 1;
+export const gifQualityToUi = (stored: number): number =>
+  GIF_QUALITY_FLIP - stored;
+export const gifQualityFromUi = (ui: number): number => GIF_QUALITY_FLIP - ui;
+
+export type ParsedNumberInput =
+  // empty / non-numeric: keep previous value
+  | { kind: 'ignore' }
+  // valid and in range: apply immediately
+  | { kind: 'live'; value: number }
+  // numeric but out of range: wait for commit
+  | { kind: 'pending' };
+
+export const parseNumberInput = (
+  raw: string,
+  range?: Pick<NumericRange, 'max' | 'min'>,
+): ParsedNumberInput => {
+  if (raw.trim() === '') return { kind: 'ignore' };
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return { kind: 'ignore' };
+  if (range && (value < range.min || value > range.max)) {
+    return { kind: 'pending' };
+  }
+  return { kind: 'live', value };
+};
+
+// Aspect of the final PNG/GIF projection: the override, else output ratio.
+export const resolveProjectionAspect = (config: {
+  camera?: { aspect?: number | null };
+  output: { width: number; height: number };
+}): number =>
+  config.camera?.aspect ?? config.output.width / config.output.height;
+
+interface GuardConfig {
+  camera?: { fov?: unknown; aspect?: unknown };
+  lighting?: {
+    ambient?: { intensity?: unknown };
+    directional?: { intensity?: unknown };
+  };
+  animation: { totalFrames: unknown; fps: unknown };
+  output: { width: unknown; height: unknown; quality?: unknown };
+}
+
+const describe = (label: string, r: NumericRange) =>
+  `${label} must be ${r.integer ? 'a whole number ' : ''}between ${r.min} and ${r.max}`;
+
+// Returns a message for the first out-of-range generation value, or null.
+export const findRangeError = (config: GuardConfig): string | null => {
+  const checks: [string, NumericRange, unknown][] = [
+    ['Total Frames', CONFIG_RANGES.totalFrames, config.animation.totalFrames],
+    ['FPS', CONFIG_RANGES.fps, config.animation.fps],
+    ['Output width', CONFIG_RANGES.outputSize, config.output.width],
+    ['Output height', CONFIG_RANGES.outputSize, config.output.height],
+    ['Camera FOV', CONFIG_RANGES.fov, config.camera?.fov],
+    [
+      'Ambient intensity',
+      CONFIG_RANGES.ambientIntensity,
+      config.lighting?.ambient?.intensity,
+    ],
+    [
+      'Directional intensity',
+      CONFIG_RANGES.directionalIntensity,
+      config.lighting?.directional?.intensity,
+    ],
+    ['GIF quality', CONFIG_RANGES.gifQuality, config.output.quality],
+  ];
+  const aspect = config.camera?.aspect;
+  if (aspect !== null && aspect !== undefined) {
+    checks.push(['Camera aspect', CONFIG_RANGES.aspect, aspect]);
+  }
+  for (const [label, range, value] of checks) {
+    if (!isInRange(range, value)) return `${describe(label, range)}.`;
+  }
+  return null;
+};
