@@ -19,6 +19,12 @@ import {
   usePrefersReducedMotion,
 } from '~/utils/turntable';
 import { SceneManager, type CameraViewSnapshot } from '~/utils/SceneManager';
+import {
+  VIEWER_SHORTCUTS_ID,
+  ZOOM_IN_FACTOR,
+  ZOOM_OUT_FACTOR,
+  keyToViewerAction,
+} from '~/utils/viewerControls';
 
 const APPROXIMATE_FRAME =
   'Approximate output frame for this extreme proportion';
@@ -26,6 +32,7 @@ const APPROXIMATE_FRAME =
 export interface ModelPreviewHandle {
   zoomIn(): void;
   zoomOut(): void;
+  resetView(): void;
   snapshotView(): CameraViewSnapshot | null;
 }
 
@@ -76,6 +83,8 @@ export function ModelPreview({
   const prefersReducedMotion = usePrefersReducedMotion();
   useEffect(() => {
     reducedMotion.current = prefersReducedMotion;
+    // Inertia is motion the user did not ask for.
+    sceneRef.current?.setDamping(!prefersReducedMotion);
   }, [prefersReducedMotion]);
   const callbacks = useRef({ onError, onLoading, onReady });
   useEffect(() => {
@@ -90,8 +99,9 @@ export function ModelPreview({
   useImperativeHandle(
     ref,
     () => ({
-      zoomIn: () => sceneRef.current?.zoom(0.8),
-      zoomOut: () => sceneRef.current?.zoom(1.25),
+      zoomIn: () => sceneRef.current?.zoom(ZOOM_IN_FACTOR),
+      zoomOut: () => sceneRef.current?.zoom(ZOOM_OUT_FACTOR),
+      resetView: () => sceneRef.current?.resetView(),
       snapshotView: () => sceneRef.current?.snapshotView() ?? null,
     }),
     [],
@@ -129,6 +139,7 @@ export function ModelPreview({
             if (latestConfig.current !== initialConfig) {
               manager.updateConfig(latestConfig.current);
             }
+            manager.setDamping(!reducedMotion.current);
             sceneRef.current = manager;
             observer = new ResizeObserver((entries) => {
               const entry = entries[0];
@@ -223,26 +234,20 @@ export function ModelPreview({
         data-transparent={
           config.output.transparentBackground ? 'true' : 'false'
         }
+        aria-describedby={VIEWER_SHORTCUTS_ID}
+        onContextMenu={(event) => event.preventDefault()}
+        onDoubleClick={() => sceneRef.current?.resetView()}
         onKeyDown={(event) => {
-          const directions: Record<string, [number, number]> = {
-            ArrowLeft: [-0.1, 0],
-            ArrowRight: [0.1, 0],
-            ArrowUp: [0, -0.1],
-            ArrowDown: [0, 0.1],
-          };
-          const direction = directions[event.key];
-          if (direction) {
-            event.preventDefault();
-            sceneRef.current?.orbit(...direction);
-          }
-          if (event.key === '+' || event.key === '=') {
-            event.preventDefault();
-            sceneRef.current?.zoom(0.8);
-          }
-          if (event.key === '-') {
-            event.preventDefault();
-            sceneRef.current?.zoom(1.25);
-          }
+          const action = keyToViewerAction(event);
+          if (!action) return;
+          event.preventDefault();
+          const scene = sceneRef.current;
+          if (!scene) return;
+          if (action.type === 'orbit')
+            scene.orbit(action.horizontal, action.vertical);
+          else if (action.type === 'pan') scene.pan(action.x, action.y);
+          else if (action.type === 'zoom') scene.zoom(action.factor);
+          else scene.resetView();
         }}
       />
       {gate && (

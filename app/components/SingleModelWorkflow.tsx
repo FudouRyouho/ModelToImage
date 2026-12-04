@@ -21,6 +21,7 @@ import { findRangeError } from '~/config/configRanges';
 import Settings from './Layout/Settings/Settings';
 import { ModelProcessor } from './ModelProcessor';
 import { ModelPreview, type ModelPreviewHandle } from './ModelPreview';
+import { VIEWER_SHORTCUTS, VIEWER_SHORTCUTS_ID } from '~/utils/viewerControls';
 
 export default function SingleModelWorkflow() {
   const dispatch = useDispatch();
@@ -421,10 +422,15 @@ export default function SingleModelWorkflow() {
             )}
             {session && mode === 'model' && (
               <div className="mti-controls">
-                <span>
-                  Drag to orbit · scroll to zoom · arrow keys to orbit
-                </span>
+                <span id={VIEWER_SHORTCUTS_ID}>{VIEWER_SHORTCUTS}</span>
                 <div>
+                  <button
+                    type="button"
+                    className="mti-button"
+                    onClick={() => preview.current?.resetView()}
+                  >
+                    Reset view
+                  </button>
                   <button
                     type="button"
                     className="mti-button"

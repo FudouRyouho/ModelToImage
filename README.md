@@ -38,7 +38,7 @@ Abrí la URL que muestra Vite y seguí el flujo descrito a continuación.
 ## Uso
 
 1. Elegí **Choose ZIP** o el selector de **Model ZIP** en la pestaña **Input**. El modelo se carga para una vista previa local, sin generar todavía el GIF.
-2. En el visor **Model**, arrastrá para orbitar y usá la rueda para acercar o alejar. También podés enfocar el visor y usar las flechas para orbitar y `+`, `=` o `-` para el zoom; los botones `+` y `−` ofrecen otra forma de controlar el zoom.
+2. En el visor **Model**, arrastrá para orbitar; con el botón derecho o con `Shift` + arrastrar desplazás la vista (pan); la rueda acerca o aleja hacia el cursor (el arrastre con el botón central y el pellizco táctil hacen zoom centrado). Con el visor enfocado: flechas para orbitar, `Shift` + flechas para desplazar, `+`, `=` o `-` para el zoom (centrado), y `F` o `0` para restablecer la vista. También podés usar el botón **Reset view** o hacer doble clic en el visor: vuelve a la vista inicial del modelo actual sin recargarlo ni cambiar el giro en vivo. Los botones `+` y `−` hacen zoom centrado. La vista tiene amortiguación (inercia), que se desactiva si el sistema pide reducir el movimiento. El desplazamiento está limitado para facilitar la recuperación del modelo; **Reset view** vuelve al encuadre inicial. La vista que dejes en el visor es la que se usa para el PNG y el GIF.
 3. Si hace falta, ajustá **Render settings** y elegí **Generate PNG + GIF**. Mantené la pestaña abierta hasta que termine el procesamiento. Durante el trabajo se muestra el estado y no se puede seleccionar otro ZIP ni cambiar los ajustes.
 4. Al terminar, usá **GIF preview** para ver el GIF generado en el mismo visor o **Model** para volver al modelo. La vista del GIF no está disponible durante la generación ni antes de que existan resultados. Abrí **Output** y descargá ambos archivos con **Download PNG** y **Download GIF**.
 
@@ -58,6 +58,10 @@ Las rutas de los recursos deben resolverse dentro del ZIP. Se rechazan los archi
 ## Resultados y ajustes
 
 Cada ejecución genera una imagen PNG y un GIF animado de rotación. Descargalos antes de iniciar otra generación, elegir otro ZIP o salir de la página: los enlaces son URL temporales del navegador, no archivos guardados. Los ajustes se conservan en el almacenamiento local del navegador; los modelos importados y los resultados no.
+
+- **Background** define el color del fondo del preview y de los archivos. **Transparent PNG background** hace transparente solo el PNG; el GIF conserva el color de fondo.
+- **Auto rotate preview** muestra el giro en vivo antes de generar, sin codificar un GIF. El giro se pausa durante la interacción y respeta la preferencia del sistema de reducir movimiento. El GIF generado gira aunque la opción esté desactivada.
+- El marco sobre el visor indica el área de salida sin cambiar la cámara. Si aparece punteado y etiquetado como aproximado, la proporción de salida supera el encuadre exacto disponible en el preview.
 
 Usá al menos dos fotogramas enteros, una velocidad de fotogramas positiva y dimensiones enteras positivas. Se requiere compatibilidad con WebGL y suficiente memoria en el navegador.
 
