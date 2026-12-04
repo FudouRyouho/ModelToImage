@@ -1273,10 +1273,17 @@ try {
   await evaluate('window.trace.hold = true');
   await upload(valid);
   await wait('window.trace.pending.length >= 1', 'preview load held');
+  await evaluate(
+    `window.pendingCanvas = document.querySelector('canvas[aria-label="Interactive model preview"]'); window.pendingGL = window.pendingCanvas.getContext('webgl2')`,
+  );
   await evaluate('window.editCamera(11)');
   await delay(300);
   await evaluate('window.editCamera(12)');
   await delay(300);
+  await check(
+    'pending edits preserve canvas and context without reimport',
+    `document.querySelector('canvas[aria-label="Interactive model preview"]') === window.pendingCanvas && window.pendingCanvas.getContext('webgl2') === window.pendingGL && !window.pendingGL.isContextLost() && window.trace.created.length === 1 && window.trace.pending.length === 1 && window.trace.revoked.length === 0`,
+  );
   await evaluate(
     'window.trace.hold = false; while (window.trace.pending.length) window.trace.pending.shift()()',
   );
@@ -1289,6 +1296,56 @@ try {
     `camera edits while preview load pending; state: ${await evaluate(`JSON.stringify({errors: window.previewErrors, alert: document.querySelector('[role=alert]')?.innerText, tag: document.querySelector('.mti-view-head .mti-tag')?.textContent, lost: document.querySelector('canvas[aria-label=\\"Interactive model preview\\"]')?.getContext('webgl2')?.isContextLost()})`)}`,
     previewHealthy,
   );
+  await check(
+    'pending edits retain original canvas after ready',
+    `document.querySelector('canvas[aria-label="Interactive model preview"]') === window.pendingCanvas && window.pendingCanvas.getContext('webgl2') === window.pendingGL && window.trace.created.length === 1`,
+  );
+  await evaluate(`(() => {
+    window.previewPixels = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.pendingCanvas.toDataURL()))));
+    window.setPreviewNumber = (section, label, value) => {
+      const detail = [...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes(section));
+      detail.open = true;
+      const input = [...detail.querySelectorAll('input[type=number]')].find(i => [...i.labels].some(l => l.textContent.trim() === label));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value));
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    };
+  })()`);
+  await evaluate(`window.pendingCanvas.focus()`);
+  await press('ArrowLeft');
+  await press('+');
+  const posePixels = await evaluate('window.previewPixels()');
+  for (const [section, label, value] of [
+    ['Lighting', 'Intensity', 0],
+    ['Camera', 'FOV', 80],
+    ['Model', 'Default Size', 2],
+    ['Model', 'Position X', 0.3],
+  ]) {
+    const before = await evaluate('window.previewPixels()');
+    await evaluate(
+      `window.setPreviewNumber(${JSON.stringify(section)}, ${JSON.stringify(label)}, ${value})`,
+    );
+    await delay(300);
+    assert.notEqual(
+      await evaluate('window.previewPixels()'),
+      before,
+      `${section} ${label} changes preview pixels`,
+    );
+    await check(
+      `${section} ${label} preserves live canvas`,
+      `document.querySelector('canvas[aria-label="Interactive model preview"]') === window.pendingCanvas && window.pendingCanvas.getContext('webgl2') === window.pendingGL && !window.pendingGL.isContextLost() && window.trace.created.length === 1 && window.trace.revoked.length === 0`,
+    );
+  }
+  await evaluate(
+    `window.setPreviewNumber('Lighting', 'Intensity', 1); window.setPreviewNumber('Camera', 'FOV', 42); window.setPreviewNumber('Model', 'Default Size', 1); window.setPreviewNumber('Model', 'Position X', 0)`,
+  );
+  await delay(400);
+  assert.equal(
+    await evaluate('window.previewPixels()'),
+    posePixels,
+    'restoring settings preserves orbit and zoom pixels',
+  );
+  console.log('PASS restoring settings preserves orbit and zoom pixels');
   await evaluate('window.editCamera(13)');
   await delay(1000);
   await wait(
@@ -1409,8 +1466,8 @@ try {
     );
   }
   assert.ok(
-    peakContexts <= 3,
-    `superseded held loads must not accumulate WebGL contexts (peak ${peakContexts})`,
+    peakContexts === 1,
+    `config edits must retain one WebGL context (peak ${peakContexts})`,
   );
   assert.equal(
     await evaluate('window.trace.revoked.length'),
@@ -1433,6 +1490,11 @@ try {
     `JSON.stringify({canvases: window.glCanvases.length, liveDetached: window.liveDetached(), events: window.glEvents.filter(e => e.startsWith('restored')), lostBeforeDispose: window.glEvents.filter(e => e.startsWith('lost') && e.endsWith('true')).length, alert: document.querySelector('[role=alert]')?.innerText ?? null, revoked: window.trace.revoked.length})`,
   );
   console.log(`burst state ${burst}`);
+  assert.equal(
+    JSON.parse(burst).canvases,
+    1,
+    `config edits retain one canvas: ${burst}`,
+  );
   assert.equal(
     JSON.parse(burst).liveDetached,
     0,

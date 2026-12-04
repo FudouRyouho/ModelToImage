@@ -44,15 +44,19 @@ export function ModelPreview({
       hadFocus.current = !!element && document.activeElement === element;
     };
   }, []);
-  // A canvas whose WebGL context was force-lost cannot create a new renderer,
-  // so every session/config pair renders into its own freshly mounted canvas.
-  const [surface, setSurface] = useState({ session, config, id: 0 });
+  // A discarded WebGL context requires a new canvas for a new session.
+  const [surface, setSurface] = useState({ session, id: 0 });
   let surfaceId = surface.id;
-  if (surface.session !== session || surface.config !== config) {
+  if (surface.session !== session) {
     surfaceId++;
-    setSurface({ session, config, id: surfaceId });
+    setSurface({ session, id: surfaceId });
   }
   const sceneRef = useRef<SceneManager | null>(null);
+  const latestConfig = useRef(config);
+  useEffect(() => {
+    latestConfig.current = config;
+    sceneRef.current?.updateConfig(config);
+  }, [config]);
   const callbacks = useRef({ onError, onLoading, onReady });
   useEffect(() => {
     // Restore focus only if the replaced canvas held it, never from a field.
@@ -84,9 +88,11 @@ export function ModelPreview({
       cancel = startPreviewConsumer(
         session,
         () => {
-          const manager = new SceneManager(element, config, true, true);
+          const initialConfig = latestConfig.current;
+          const manager = new SceneManager(element, initialConfig, true, true);
           return {
             manager,
+            initialConfig,
             load: () =>
               manager.loadModel(
                 session.imported.model,
@@ -97,7 +103,10 @@ export function ModelPreview({
           };
         },
         {
-          ready: ({ manager }) => {
+          ready: ({ manager, initialConfig }) => {
+            if (latestConfig.current !== initialConfig) {
+              manager.updateConfig(latestConfig.current);
+            }
             sceneRef.current = manager;
             observer = new ResizeObserver((entries) => {
               const entry = entries[0];
@@ -126,7 +135,7 @@ export function ModelPreview({
       sceneRef.current = null;
       cancel?.();
     };
-  }, [session, config]);
+  }, [session]);
 
   return (
     <canvas
