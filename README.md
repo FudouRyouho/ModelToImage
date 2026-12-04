@@ -8,6 +8,13 @@
 
 Sin cuentas, subidas, almacenamiento de modelos en un servidor ni procesamiento por lotes. Cada ejecución genera ambos resultados.
 
+## Créditos y atribuciones
+
+ModelToImage es un prototipo de código abierto y se apoya en estas referencias:
+
+- **Estilos y tokens de diseño:** adaptados de la hoja de tema de [React Spectrum](https://github.com/adobe/react-spectrum) (Adobe), commit [`6be3466`](https://github.com/adobe/react-spectrum/tree/6be3466d87cc628ee69461230c1b5f4e3b64c6e3), bajo licencia Apache-2.0 ([LICENSE](https://github.com/adobe/react-spectrum/blob/6be3466d87cc628ee69461230c1b5f4e3b64c6e3/LICENSE) y [NOTICE](https://github.com/adobe/react-spectrum/blob/6be3466d87cc628ee69461230c1b5f4e3b64c6e3/NOTICE.txt)). La adaptación está en `app/styles/theme.css`; no se instala React Spectrum ni React Aria.
+- **Organización del espacio de trabajo:** inspirada en [Online 3D Viewer](https://pradhe.github.io/Online-3D-Viewer/), con paneles laterales y un visor central. Su [repositorio](https://github.com/pradhe/Online-3D-Viewer) (commit [`30863be`](https://github.com/pradhe/Online-3D-Viewer/tree/30863be2238b14981f43423ab9f8b9e3eedf9963)) no declara una licencia, por lo que solo se toma la idea general del diseño: no se copian su código ni sus estilos.
+
 ## Inicio rápido
 
 ### Con Docker
