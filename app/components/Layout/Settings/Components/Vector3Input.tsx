@@ -1,5 +1,6 @@
 import { Input } from '@headlessui/react';
 import { RotateCcw } from 'lucide-react';
+import { useId } from 'react';
 import type React from 'react';
 import useNotification from '../../Notifications/Utils/useNotification';
 import type { NotificationType } from '~/store/NotificationsSlice';
@@ -26,6 +27,7 @@ const Vector3Input: React.FC<IProps> = ({
   className = '',
   notifyOnReset,
 }) => {
+  const id = useId();
   const dispatch = useDispatch();
 
   const handleAddNotification = useNotification();
@@ -43,18 +45,25 @@ const Vector3Input: React.FC<IProps> = ({
   };
   return (
     <div className={`text-center space-y-2 ${className}`}>
-      <label className="text-sm">{label}</label>
+      <span id={`${id}-group`} className="text-sm">
+        {label}
+      </span>
       <div className="grid grid-cols-1 gap-2">
         {(['x', 'y', 'z'] as const).map((axis) => (
           <div key={axis} className="flex items-center justify-start gap-2">
-            <label className="text-xs w-6">{axis.toUpperCase()}</label>
+            <label htmlFor={`${id}-${axis}`} className="text-xs w-6">
+              <span className="sr-only">{label} </span>
+              {axis.toUpperCase()}
+            </label>
             <Input
+              id={`${id}-${axis}`}
               type="number"
               value={value[axis]}
               onChange={(e) => onChange(axis, Number(e.target.value))}
-              className="w-24 bg-zinc-800 data-[hover]:bg-white/15 border border-white/5 data-[hover]:border-indigo-500 data-[hover]:ring-indigo-500/20 data-[focus]:border-indigo-300 outline-none p-2 rounded transition-all duration-300 ease-in-out"
+              className="mti-settings-input w-24"
             />
             <UIButtons
+              ariaLabel={`Reset ${label} ${axis.toUpperCase()}`}
               variant="secondary"
               onClick={() => handleResetAxis(axis)}
               icon={RotateCcw}
@@ -63,6 +72,7 @@ const Vector3Input: React.FC<IProps> = ({
         ))}
       </div>
       <UIButtons
+        ariaLabel={`Reset ${label}`}
         className="w-full flex flex-auto justify-center"
         variant="secondary"
         icon={RotateCcw}

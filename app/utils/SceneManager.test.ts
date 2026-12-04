@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { SceneManager } from './SceneManager';
+import {
+  RENDER_RENDERER_MESSAGE,
+  RendererCreationError,
+  SceneManager,
+} from './SceneManager';
 
 class TestProgressEvent extends Event {
   readonly lengthComputable: boolean;
@@ -64,4 +68,61 @@ void test('an unrelated default-manager error does not fail a valid catalog load
     manager.onError = onError;
     URL.revokeObjectURL(objPath);
   }
+});
+
+void test('renderer creation failure is labelled for the consumer that failed', () => {
+  const canvas = {
+    getContext: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  } as unknown as HTMLCanvasElement;
+  const manager = Object.create(SceneManager.prototype) as unknown as {
+    setupRenderer(canvas: HTMLCanvasElement, preview: boolean): unknown;
+  };
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    assert.throws(
+      () => manager.setupRenderer(canvas, true),
+      (error) =>
+        error instanceof RendererCreationError &&
+        error.target === 'preview' &&
+        error.message.startsWith('The WebGL preview could not start.') &&
+        error.cause instanceof Error,
+    );
+    assert.throws(
+      () => manager.setupRenderer(canvas, false),
+      (error) =>
+        error instanceof RendererCreationError &&
+        error.target === 'render' &&
+        error.message === RENDER_RENDERER_MESSAGE &&
+        !/preview/i.test(error.message) &&
+        error.cause instanceof Error,
+    );
+  } finally {
+    console.error = originalError;
+  }
+});
+
+void test('releasing the renderer frees the context once and survives a later dispose', () => {
+  const calls: string[] = [];
+  const renderer = {
+    dispose: () => calls.push('dispose'),
+    forceContextLoss: () => calls.push('loss'),
+    render: () => calls.push('render'),
+    setSize: () => calls.push('setSize'),
+  };
+  const manager = Object.assign(Object.create(SceneManager.prototype), {
+    isDisposed: false,
+    rendererReleased: false,
+    renderer,
+    controls: null,
+    scene: new THREE.Scene(),
+  }) as SceneManager;
+  manager.discard();
+  manager.discard();
+  manager.render();
+  manager.resizePreview(10, 10);
+  manager.dispose();
+  assert.deepEqual(calls, ['dispose', 'loss']);
 });

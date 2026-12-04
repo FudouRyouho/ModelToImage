@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { customConfig } from '~/config/customConfig';
-import { importObjZip } from '~/utils/objZipImport';
+import type { PreviewSession } from '~/utils/previewSession';
 import { SceneManager } from '~/utils/SceneManager';
 import {
   renderModelJob,
@@ -8,126 +8,66 @@ import {
 } from '~/utils/renderModelJob';
 
 interface ModelProcessorProps {
-  file: File;
+  session: PreviewSession;
   config: customConfig;
-  onSettled: (error?: string) => void;
+  onProgress: (stage: string) => void;
+  onSettled: (result: RenderModelJobResult | null, error?: string) => void;
 }
 
-/** Owns one job and its URLs. In-flight work settles before package/scene disposal. */
 export function ModelProcessor({
-  file,
+  session,
   config,
+  onProgress,
   onSettled,
 }: ModelProcessorProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [stage, setStage] = useState('importing');
-  const [result, setResult] = useState<RenderModelJobResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
+  const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     let active = true;
-    let ownedResult: RenderModelJobResult | null = null;
+    let result: RenderModelJobResult | null = null;
     const releaseResult = () => {
-      if (!ownedResult) return;
-      URL.revokeObjectURL(ownedResult.gifUrl);
-      URL.revokeObjectURL(ownedResult.pngUrl);
-      ownedResult = null;
+      if (!result) return;
+      URL.revokeObjectURL(result.gifUrl);
+      URL.revokeObjectURL(result.pngUrl);
+      result = null;
     };
     const run = async () => {
-      // Avoid starting abandoned work during StrictMode's setup/cleanup probe.
       await Promise.resolve();
-      if (!active || !canvasRef.current) return;
-      let imported: Awaited<ReturnType<typeof importObjZip>> | undefined;
+      if (!active || !session.isActive() || !canvas.current) return;
+      const release = session.acquire();
       let scene: SceneManager | undefined;
       let failure: string | undefined;
       try {
-        imported = await importObjZip(file);
-        if (!active) return;
-        scene = new SceneManager(canvasRef.current, config, false);
-        ownedResult = await renderModelJob(imported.model, scene, config, {
-          createLoadingManager: () => imported!.createLoadingManager(),
-          isActive: () => active,
-          onProgress: (next) => {
-            if (active) setStage(next);
+        scene = new SceneManager(canvas.current, config, false);
+        result = await renderModelJob(session.imported.model, scene, config, {
+          createLoadingManager: session.imported.createLoadingManager,
+          isActive: () => active && session.isActive(),
+          onProgress: (stage) => {
+            if (active && session.isActive()) onProgress(stage);
           },
         });
-        if (active) {
-          setResult(ownedResult);
-          setStage('complete');
-        } else releaseResult();
-      } catch (cause) {
+        if (!active || !session.isActive()) releaseResult();
+      } catch (error) {
         failure =
-          cause instanceof Error ? cause.message : 'Unable to process ZIP';
-        if (active) {
-          setError(failure);
-          setStage('error');
-        }
+          error instanceof Error ? error.message : 'Unable to process ZIP';
       } finally {
         scene?.dispose();
-        imported?.dispose();
-        if (active) onSettled(failure);
+        release();
+        if (active && session.isActive()) onSettled(result, failure);
       }
     };
     void run();
     return () => {
       active = false;
       releaseResult();
-      // The service cannot cancel encoding: do not dispose resources here.
     };
-  }, [file, config, onSettled]);
-
-  const name = result?.model.name.replace(/\.obj$/i, '') ?? 'model';
+  }, [session, config, onProgress, onSettled]);
   return (
-    <section className="space-y-4" aria-label="Render job">
-      <p role="status">Status: {stage}</p>
-      {error && (
-        <p role="alert" className="text-red-400">
-          {error}
-        </p>
-      )}
-      <canvas
-        ref={canvasRef}
-        width={config.output.width}
-        height={config.output.height}
-        className="max-w-full border border-white/10"
-        aria-label="Model render"
-      />
-      {result && (
-        <div className="flex flex-wrap gap-6">
-          <figure>
-            <img
-              src={result.pngUrl}
-              alt={`${name} PNG render`}
-              className="max-w-full"
-            />
-            <figcaption>
-              <a
-                className="text-blue-400 underline"
-                href={result.pngUrl}
-                download={`${name}.png`}
-              >
-                Download PNG
-              </a>
-            </figcaption>
-          </figure>
-          <figure>
-            <img
-              src={result.gifUrl}
-              alt={`${name} animated GIF render`}
-              className="max-w-full"
-            />
-            <figcaption>
-              <a
-                className="text-blue-400 underline"
-                href={result.gifUrl}
-                download={`${name}.gif`}
-              >
-                Download GIF
-              </a>
-            </figcaption>
-          </figure>
-        </div>
-      )}
-    </section>
+    <canvas
+      ref={canvas}
+      width={config.output.width}
+      height={config.output.height}
+      hidden
+      aria-label="Model render"
+    />
   );
 }

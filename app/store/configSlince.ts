@@ -5,6 +5,7 @@ import type { customConfig } from '~/config/customConfig';
 import type { RootState } from './store';
 import { Color } from 'three';
 import type { ColorRepresentation } from 'three';
+import { normalizeSerializableColor } from '~/utils/colorSerialization';
 
 interface Vector3Update {
   x?: number;
@@ -20,10 +21,67 @@ interface LightingUpdate {
 
 type ConfigState = customConfig;
 
+const normalizeColor = (
+  value: unknown,
+  fallback: ColorRepresentation,
+): number =>
+  normalizeSerializableColor(
+    value,
+    normalizeSerializableColor(fallback, 0x000000),
+  );
+
+// Converts legacy persisted colors (e.g. JSON-serialized THREE.Color) in memory
+// only; stored data is not rewritten until the next regular save.
+const normalizeConfigColors = (config: ConfigState): ConfigState => ({
+  ...config,
+  scene: {
+    ...config.scene,
+    background: normalizeColor(
+      config.scene?.background,
+      defaultConfig.scene.background,
+    ),
+    ...(config.scene?.fog && {
+      fog: {
+        ...config.scene.fog,
+        color: normalizeColor(
+          config.scene.fog.color,
+          defaultConfig.scene.fog.color,
+        ),
+      },
+    }),
+  },
+  lighting: {
+    ...config.lighting,
+    ambient: {
+      ...config.lighting?.ambient,
+      color: normalizeColor(
+        config.lighting?.ambient?.color,
+        defaultConfig.lighting.ambient.color,
+      ),
+    },
+    directional: {
+      ...config.lighting?.directional,
+      color: normalizeColor(
+        config.lighting?.directional?.color,
+        defaultConfig.lighting.directional.color,
+      ),
+    },
+  },
+});
+
 const loadConfigFromLocalStorage = (): ConfigState => {
   if (typeof localStorage === 'undefined') return defaultConfig;
-  const saved = localStorage.getItem('appConfig');
-  return saved ? (JSON.parse(saved) as ConfigState) : defaultConfig;
+  try {
+    const saved = localStorage.getItem('appConfig');
+    if (!saved) return defaultConfig;
+    const parsed: unknown = JSON.parse(saved);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return defaultConfig;
+    }
+    return normalizeConfigColors(parsed as ConfigState);
+  } catch {
+    return defaultConfig;
+  }
 };
 
 const saveConfigToLocalStorage = (config: ConfigState) => {
@@ -71,7 +129,10 @@ const configSlice = createSlice({
       state,
       action: PayloadAction<ColorRepresentation>,
     ) => {
-      state.scene.background = action.payload;
+      state.scene.background = normalizeColor(
+        action.payload,
+        state.scene.background,
+      );
       saveConfig(state);
     },
     updateSceneFog: (
@@ -82,15 +143,22 @@ const configSlice = createSlice({
       saveConfig(state);
     },
     updateAmbientLight: (state, action: PayloadAction<LightingUpdate>) => {
-      if (action.payload.color)
-        state.lighting.ambient.color = action.payload.color;
+      if (action.payload.color !== undefined)
+        state.lighting.ambient.color = normalizeColor(
+          action.payload.color,
+          state.lighting.ambient.color,
+        );
       if (action.payload.intensity !== undefined)
         state.lighting.ambient.intensity = action.payload.intensity;
       saveConfig(state);
     },
     updateDirectionalLight: (state, action: PayloadAction<LightingUpdate>) => {
       const { color, intensity, position } = action.payload;
-      if (color) state.lighting.directional.color = color;
+      if (color !== undefined)
+        state.lighting.directional.color = normalizeColor(
+          color,
+          state.lighting.directional.color,
+        );
       if (intensity !== undefined)
         state.lighting.directional.intensity = intensity;
       if (position) {

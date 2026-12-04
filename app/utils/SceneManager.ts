@@ -3,7 +3,25 @@ import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import type { customConfig } from '~/config/customConfig';
 import type { ModelInfo } from '../types/models';
-import type { OrbitControls } from 'three/examples/jsm/Addons.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+
+export const PREVIEW_RENDERER_MESSAGE =
+  'The WebGL preview could not start. Reload the page or check that hardware acceleration is enabled.';
+export const RENDER_RENDERER_MESSAGE =
+  'The WebGL renderer could not start, so the PNG and GIF were not generated. Reload the page or check that hardware acceleration is enabled.';
+
+export class RendererCreationError extends Error {
+  readonly target: 'preview' | 'render';
+
+  constructor(cause: unknown, target: 'preview' | 'render') {
+    super(
+      target === 'preview' ? PREVIEW_RENDERER_MESSAGE : RENDER_RENDERER_MESSAGE,
+      { cause },
+    );
+    this.name = 'RendererCreationError';
+    this.target = target;
+  }
+}
 
 export class SceneManager {
   private scene: THREE.Scene;
@@ -20,18 +38,50 @@ export class SceneManager {
 
   private isDisposed: boolean = false;
 
+  private rendererReleased: boolean = false;
+
   constructor(
     canvas: HTMLCanvasElement,
     config: customConfig,
     isPreview: boolean,
+    interactive = false,
   ) {
     this.config = config;
     this.scene = new THREE.Scene();
     this.camera = this.setupCamera();
-    this.renderer = this.setupRenderer(canvas, isPreview);
+    this.renderer = this.setupRenderer(canvas, isPreview, interactive);
+    if (interactive) {
+      this.controls = new OrbitControls(this.camera, canvas);
+      const options = config.scene.orbitControls;
+      this.controls.enableRotate = options.enableRotate;
+      this.controls.enableZoom = options.enableZoom;
+      this.controls.enablePan = false;
+      this.controls.zoomSpeed = options.zoomSpeed;
+      this.controls.rotateSpeed = options.rotateSpeed;
+      this.controls.minDistance = options.minDistance;
+      this.controls.maxDistance = options.maxDistance;
+      this.controls.minPolarAngle = options.minPolarAngle;
+      this.controls.maxPolarAngle = options.maxPolarAngle;
+      this.controls.minAzimuthAngle = options.minAzimuthAngle;
+      this.controls.maxAzimuthAngle = options.maxAzimuthAngle;
+    }
 
     this.setupLights();
     this.setupEnvironment();
+  }
+
+  resizePreview(width: number, height: number): void {
+    if (
+      this.isDisposed ||
+      this.rendererReleased ||
+      !this.controls ||
+      width <= 0 ||
+      height <= 0
+    )
+      return;
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
   }
 
   updateControls(): void {
@@ -40,8 +90,44 @@ export class SceneManager {
     }
   }
 
+  orbit(horizontal: number, vertical: number): void {
+    if (!this.controls || !this.controls.enableRotate || this.isDisposed)
+      return;
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const spherical = new THREE.Spherical().setFromVector3(offset);
+    spherical.theta = THREE.MathUtils.clamp(
+      spherical.theta + horizontal,
+      this.controls.minAzimuthAngle,
+      this.controls.maxAzimuthAngle,
+    );
+    spherical.phi = THREE.MathUtils.clamp(
+      spherical.phi + vertical,
+      this.controls.minPolarAngle,
+      this.controls.maxPolarAngle,
+    );
+    spherical.makeSafe();
+    this.camera.position
+      .copy(this.controls.target)
+      .add(offset.setFromSpherical(spherical));
+    this.controls.update();
+  }
+
+  zoom(factor: number): void {
+    if (!this.controls || !this.controls.enableZoom || this.isDisposed) return;
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const distance = THREE.MathUtils.clamp(
+      offset.length() * factor,
+      this.controls.minDistance,
+      this.controls.maxDistance,
+    );
+    this.camera.position
+      .copy(this.controls.target)
+      .add(offset.setLength(distance));
+    this.controls.update();
+  }
+
   render(): void {
-    if (!this.isDisposed) {
+    if (!this.isDisposed && !this.rendererReleased) {
       this.renderer.render(this.scene, this.camera);
     }
   }
@@ -132,7 +218,7 @@ export class SceneManager {
   }
 
   async captureFrames(): Promise<string[]> {
-    if (!this.currentObject || this.isDisposed) {
+    if (!this.currentObject || this.isDisposed || this.rendererReleased) {
       throw new Error('No model loaded or SceneManager has been disposed');
     }
 
@@ -164,7 +250,7 @@ export class SceneManager {
   }
 
   async captureFrame(): Promise<string> {
-    if (!this.currentObject || this.isDisposed) {
+    if (!this.currentObject || this.isDisposed || this.rendererReleased) {
       throw new Error('No model loaded or SceneManager has been disposed');
     }
 
@@ -174,6 +260,17 @@ export class SceneManager {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     return frame;
+  }
+
+  /**
+   * Frees the WebGL context immediately while leaving model loading and the
+   * rest of the scene intact; dispose() remains safe to call afterwards.
+   */
+  discard(): void {
+    if (this.rendererReleased) return;
+    this.rendererReleased = true;
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
   }
 
   dispose(): void {
@@ -196,8 +293,8 @@ export class SceneManager {
       }
     });
 
-    this.renderer.dispose();
-    this.renderer.forceContextLoss();
+    this.controls?.dispose();
+    this.discard();
     this.scene.clear();
 
     this.isDisposed = true;
@@ -233,18 +330,24 @@ export class SceneManager {
   private setupRenderer(
     canvas: HTMLCanvasElement,
     isPreview?: boolean,
+    interactive = false,
   ): THREE.WebGLRenderer {
-    const renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      alpha: true,
-      preserveDrawingBuffer: true,
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: true,
+        preserveDrawingBuffer: true,
+      });
+    } catch (cause) {
+      throw new RendererCreationError(cause, isPreview ? 'preview' : 'render');
+    }
 
     const { width, height, backgroundColor } = isPreview
       ? this.config.preview
       : this.config.output;
-    renderer.setSize(width, height);
+    renderer.setSize(width, height, !interactive);
     renderer.setClearColor(backgroundColor, 0);
 
     //renderer.shadowMap.enabled = true;
@@ -338,6 +441,10 @@ export class SceneManager {
     const center = box.getCenter(new THREE.Vector3());
     this.camera.position.set(center.x, center.y, distance * 2);
     this.camera.lookAt(center);
+    if (this.controls) {
+      this.controls.target.copy(center);
+      this.controls.update();
+    }
     this.camera.updateProjectionMatrix();
   }
 
