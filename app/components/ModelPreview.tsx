@@ -11,11 +11,17 @@ import {
   startPreviewConsumer,
   type PreviewSession,
 } from '~/utils/previewSession';
-import { SceneManager } from '~/utils/SceneManager';
+import { resolveProjectionAspect } from '~/config/configRanges';
+import { computeOutputGate } from '~/utils/outputGate';
+import { SceneManager, type CameraViewSnapshot } from '~/utils/SceneManager';
+
+const APPROXIMATE_FRAME =
+  'Approximate output frame for this extreme proportion';
 
 export interface ModelPreviewHandle {
   zoomIn(): void;
   zoomOut(): void;
+  snapshotView(): CameraViewSnapshot | null;
 }
 
 interface ModelPreviewProps {
@@ -52,6 +58,10 @@ export function ModelPreview({
     setSurface({ session, id: surfaceId });
   }
   const sceneRef = useRef<SceneManager | null>(null);
+  const [viewport, setViewport] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
   const latestConfig = useRef(config);
   useEffect(() => {
     latestConfig.current = config;
@@ -72,6 +82,7 @@ export function ModelPreview({
     () => ({
       zoomIn: () => sceneRef.current?.zoom(0.8),
       zoomOut: () => sceneRef.current?.zoom(1.25),
+      snapshotView: () => sceneRef.current?.snapshotView() ?? null,
     }),
     [],
   );
@@ -113,6 +124,10 @@ export function ModelPreview({
               if (!entry) return;
               const { width, height } = entry.contentRect;
               manager.resizePreview(Math.round(width), Math.round(height));
+              setViewport({
+                width: Math.round(width),
+                height: Math.round(height),
+              });
             });
             observer.observe(element);
             callbacks.current.onReady?.();
@@ -133,37 +148,76 @@ export function ModelPreview({
       cancelAnimationFrame(frame);
       observer?.disconnect();
       sceneRef.current = null;
+      setViewport(null);
       cancel?.();
     };
   }, [session]);
 
+  const output =
+    viewport && viewport.width > 0 && viewport.height > 0
+      ? computeOutputGate(
+          viewport.width,
+          viewport.height,
+          config.camera.fov,
+          resolveProjectionAspect(config),
+        )
+      : null;
+  const gate = output?.gate;
+
   return (
-    <canvas
-      key={surfaceId}
-      ref={attachCanvas}
-      tabIndex={0}
-      aria-label="Interactive model preview"
-      onKeyDown={(event) => {
-        const directions: Record<string, [number, number]> = {
-          ArrowLeft: [-0.1, 0],
-          ArrowRight: [0.1, 0],
-          ArrowUp: [0, -0.1],
-          ArrowDown: [0, 0.1],
-        };
-        const direction = directions[event.key];
-        if (direction) {
-          event.preventDefault();
-          sceneRef.current?.orbit(...direction);
-        }
-        if (event.key === '+' || event.key === '=') {
-          event.preventDefault();
-          sceneRef.current?.zoom(0.8);
-        }
-        if (event.key === '-') {
-          event.preventDefault();
-          sceneRef.current?.zoom(1.25);
-        }
-      }}
-    />
+    <>
+      <canvas
+        key={surfaceId}
+        ref={attachCanvas}
+        tabIndex={0}
+        aria-label="Interactive model preview"
+        onKeyDown={(event) => {
+          const directions: Record<string, [number, number]> = {
+            ArrowLeft: [-0.1, 0],
+            ArrowRight: [0.1, 0],
+            ArrowUp: [0, -0.1],
+            ArrowDown: [0, 0.1],
+          };
+          const direction = directions[event.key];
+          if (direction) {
+            event.preventDefault();
+            sceneRef.current?.orbit(...direction);
+          }
+          if (event.key === '+' || event.key === '=') {
+            event.preventDefault();
+            sceneRef.current?.zoom(0.8);
+          }
+          if (event.key === '-') {
+            event.preventDefault();
+            sceneRef.current?.zoom(1.25);
+          }
+        }}
+      />
+      {gate && (
+        <>
+          <div
+            className="mti-output-gate"
+            aria-hidden="true"
+            data-output-gate=""
+            data-exact={output?.exact ? 'true' : 'false'}
+            title={output?.exact ? undefined : APPROXIMATE_FRAME}
+            style={{
+              left: `${gate.x * 100}%`,
+              top: `${gate.y * 100}%`,
+              width: `${gate.width * 100}%`,
+              height: `${gate.height * 100}%`,
+            }}
+          >
+            <div className="mti-output-gate__line" />
+            <div className="mti-output-gate__inner" />
+          </div>
+          {!output?.exact && (
+            <p className="mti-sr-only" role="note">
+              {APPROXIMATE_FRAME}
+            </p>
+          )}
+        </>
+      )}
+    </>
   );
 }

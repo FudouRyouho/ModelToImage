@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { customConfig } from '~/config/customConfig';
 import type { PreviewSession } from '~/utils/previewSession';
-import { SceneManager } from '~/utils/SceneManager';
+import { SceneManager, type CameraViewSnapshot } from '~/utils/SceneManager';
 import {
   renderModelJob,
   type RenderModelJobResult,
@@ -10,6 +10,7 @@ import {
 interface ModelProcessorProps {
   session: PreviewSession;
   config: customConfig;
+  view: CameraViewSnapshot | null;
   onProgress: (stage: string) => void;
   onSettled: (result: RenderModelJobResult | null, error?: string) => void;
 }
@@ -17,6 +18,7 @@ interface ModelProcessorProps {
 export function ModelProcessor({
   session,
   config,
+  view,
   onProgress,
   onSettled,
 }: ModelProcessorProps) {
@@ -40,6 +42,7 @@ export function ModelProcessor({
         scene = new SceneManager(canvas.current, config, false);
         result = await renderModelJob(session.imported.model, scene, config, {
           createLoadingManager: session.imported.createLoadingManager,
+          view,
           isActive: () => active && session.isActive(),
           onProgress: (stage) => {
             if (active && session.isActive()) onProgress(stage);
@@ -60,7 +63,7 @@ export function ModelProcessor({
       active = false;
       releaseResult();
     };
-  }, [session, config, onProgress, onSettled]);
+  }, [session, config, view, onProgress, onSettled]);
   return (
     <canvas
       ref={canvas}

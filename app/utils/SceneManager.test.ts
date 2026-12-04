@@ -159,6 +159,21 @@ void test('interactive config updates change rig and projection without moving t
   }
 });
 
+void test('camera view snapshots retain orbit and zoom independently of later changes', () => {
+  const manager = scene();
+  const state = manager as unknown as {
+    camera: THREE.PerspectiveCamera;
+    controls: { target: THREE.Vector3; update(): void };
+  };
+  state.camera.position.set(2, 3, 4);
+  state.controls = { target: new THREE.Vector3(0.1, 0.2, 0.3), update() {} };
+  const view = manager.snapshotView();
+  state.camera.position.set(7, 8, 9);
+  state.controls.target.set(0, 0, 0);
+  assert.deepEqual(view.position, { x: 2, y: 3, z: 4 });
+  assert.deepEqual(view.target, { x: 0.1, y: 0.2, z: 0.3 });
+});
+
 const legacyDistance = (maxDim: number, fovDeg: number) =>
   (maxDim / (2 * Math.tan((fovDeg * Math.PI) / 180 / 2))) * 2;
 
@@ -228,4 +243,33 @@ void test('referenceFraming orbit bounds follow Default Size, position and radiu
     assert.ok(f.maxDistance >= 6 * f.distance - 1e-9);
     assert.ok(f.minDistance >= 0.25 * f.distance - 1e-9);
   }
+});
+
+void test('interactive preview widens its FOV to contain the output gate without moving the camera', () => {
+  const calls: unknown[] = [];
+  const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
+  camera.position.set(1, 2, 3);
+  const manager = Object.assign(Object.create(SceneManager.prototype), {
+    isDisposed: false,
+    rendererReleased: false,
+    renderer: { setSize: (...args: unknown[]) => calls.push(args) },
+    controls: { target: new THREE.Vector3(), update() {} },
+    camera,
+    config: {
+      ...defaultConfig,
+      output: { ...defaultConfig.output, width: 1024, height: 256 },
+    },
+    containerSized: false,
+    pendingFit: false,
+  }) as SceneManager;
+  const before = camera.position.clone();
+  manager.resizePreview(400, 800);
+  assert.ok(camera.fov > 75);
+  assert.equal(camera.aspect, 0.5);
+  assert.ok(camera.position.equals(before));
+  manager.updateConfig({
+    output: { ...defaultConfig.output, width: 512, height: 1024 },
+  });
+  assert.equal(camera.fov, 75);
+  assert.ok(camera.position.equals(before));
 });

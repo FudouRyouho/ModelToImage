@@ -2,7 +2,7 @@ import type { LoadingManager } from 'three';
 import type { customConfig } from '~/config/customConfig';
 import type { ModelInfo } from '../types/models';
 import { IMGGenerator } from './GIFGenerator';
-import type { SceneManager } from './SceneManager';
+import type { CameraViewSnapshot, SceneManager } from './SceneManager';
 
 export type RenderModelJobStage =
   'generating' | 'loading' | 'rendering' | 'saving';
@@ -15,6 +15,7 @@ export interface RenderModelJobResult {
 
 export interface RenderModelJobOptions {
   onProgress?: (stage: RenderModelJobStage) => void;
+  view?: CameraViewSnapshot | null;
   /** Creates a fresh isolated manager; caller keeps package URLs alive until job settles. */
   createLoadingManager?: (this: void) => LoadingManager;
   /** Checked before loading and before creating URLs; does not cancel in-flight work. */
@@ -29,13 +30,19 @@ export async function renderModelJob(
   model: ModelInfo,
   sceneManager: SceneManager,
   config: customConfig,
-  { onProgress, isActive, createLoadingManager }: RenderModelJobOptions = {},
+  {
+    onProgress,
+    isActive,
+    createLoadingManager,
+    view,
+  }: RenderModelJobOptions = {},
 ): Promise<RenderModelJobResult | null> {
   if (isActive && !isActive()) return null;
 
   try {
     onProgress?.('loading');
     await sceneManager.loadModel(model, createLoadingManager);
+    if (view) sceneManager.applyView(view);
 
     onProgress?.('rendering');
     const frames = await sceneManager.captureFrames();
@@ -43,7 +50,7 @@ export async function renderModelJob(
     onProgress?.('generating');
     const gifGenerator = new IMGGenerator(config);
     const gifBlob = await gifGenerator.createGIF(frames);
-    const pngBlob = await gifGenerator.createPNG(frames[1]!);
+    const pngBlob = await gifGenerator.createPNG(frames[0]!);
 
     if (isActive && !isActive()) return null;
 
