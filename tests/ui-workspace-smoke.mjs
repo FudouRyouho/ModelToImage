@@ -37,6 +37,38 @@ try {
     textured,
     await texturedZip.generateAsync({ type: 'nodebuffer' }),
   );
+  const cubeZips = {};
+  for (const [name, k] of [
+    ['unit', 1],
+    ['huge', 1000],
+    ['tiny', 0.001],
+  ]) {
+    // Axis-aligned cube centered away from the origin, edge length k.
+    const h = k / 2;
+    const cx = 3 * k;
+    const v = [];
+    for (const x of [-h, h])
+      for (const y of [-h, h])
+        for (const z of [-h, h]) v.push(`v ${cx + x} ${y} ${z}`);
+    const faces = [
+      '1 2 4 3',
+      '5 7 8 6',
+      '1 5 6 2',
+      '3 4 8 7',
+      '1 3 7 5',
+      '2 6 8 4',
+    ];
+    const cube = new JSZip();
+    cube.file(
+      'cube.obj',
+      `${v.join('\n')}\n${faces.map((f) => `f ${f}`).join('\n')}\n`,
+    );
+    cubeZips[name] = join(temp, `cube-${name}.zip`);
+    await writeFile(
+      cubeZips[name],
+      await cube.generateAsync({ type: 'nodebuffer' }),
+    );
+  }
   await writeFile(valid, await zip.generateAsync({ type: 'nodebuffer' }));
   await writeFile(invalid, 'not a zip');
   server = await createServer({
@@ -124,7 +156,11 @@ try {
       returnByValue: true,
       awaitPromise: true,
     });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
+    if (result.exceptionDetails)
+      throw new Error(
+        result.exceptionDetails.exception?.description ??
+          result.exceptionDetails.text,
+      );
     return result.result.value;
   };
   const wait = async (expression, label, timeout = 30000) => {
@@ -158,6 +194,45 @@ try {
   });
   await cdp('Page.navigate', { url: `http://127.0.0.1:${address.port}/` });
   await wait("!!document.querySelector('#model-zip')", 'SPA load');
+  const currentCanvasAfterFrames = `(async (selector, requireReady = false, timeout = 10000) => {
+    const end = performance.now() + timeout;
+    do {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const canvas = document.querySelector(selector);
+      const ready = !requireReady || document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready');
+      if (ready && canvas?.isConnected && canvas === document.querySelector(selector)) return canvas;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    } while (performance.now() < end);
+    throw new Error('Timed out waiting for attached current canvas after render frames: ' + selector);
+  })`;
+  assert.equal(
+    await evaluate(`(async () => {
+      const host = document.createElement('div');
+      const original = document.createElement('canvas');
+      host.id = 'canvas-remount-test';
+      host.append(original);
+      document.body.append(host);
+      requestAnimationFrame(() => original.replaceWith(document.createElement('canvas')));
+      const result = await ${currentCanvasAfterFrames}('#canvas-remount-test canvas');
+      const current = host.querySelector('canvas');
+      const ok = result === current && result.isConnected && result !== original;
+      host.remove();
+      return ok;
+    })()`),
+    true,
+    'canvas capture follows a replacement across render frames',
+  );
+  console.log('PASS canvas capture follows a replacement across render frames');
+  assert.match(
+    await evaluate(`(async () => {
+      try { await ${currentCanvasAfterFrames}('#missing-canvas-test', false, 100); }
+      catch (error) { return error.message; }
+      return '';
+    })()`),
+    /Timed out waiting for attached current canvas after render frames: #missing-canvas-test/,
+    'missing canvas fails after a bounded wait',
+  );
+  console.log('PASS missing canvas fails after a bounded wait');
   await check(
     'workspace tabs and initial input',
     `(() => { const tabs = [...document.querySelectorAll('[role=tab]')]; return tabs.map(t => t.textContent.trim()).join(',') === 'Scene,Input,Output' && tabs[1].getAttribute('aria-selected') === 'true' && !!document.querySelector('#model-zip').getClientRects().length; })()`,
@@ -514,6 +589,66 @@ try {
     'valid OBJ preview without GIF generation',
     "!!document.querySelector('canvas[aria-label=\"Interactive model preview\"]') && document.querySelector('.mti-segmented button:last-child').disabled && !document.querySelector('.mti-results') && !document.querySelector('[role=alert]')",
   );
+  // Exercise replacement while the new model's blob load is held.
+  const replacementReady = `(() => {
+    const canvas = document.querySelector('canvas[aria-label="Interactive model preview"]');
+    return window.replacementChange && !window.replacementOld.isConnected && canvas?.isConnected && canvas !== window.replacementOld && !!document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready');
+  })()`;
+  const prepareReplacement = async () => {
+    await evaluate(`(() => {
+      window.replacementOld = document.querySelector('canvas[aria-label="Interactive model preview"]');
+      if (!window.replacementOld?.isConnected) throw new Error('Replacement requires an attached old canvas');
+      window.replacementChange = false;
+      window.replacementStaleReady = null;
+      document.querySelector('#model-zip').addEventListener('change', () => {
+        window.replacementOldStatusReady = !!document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready');
+        window.replacementStaleReady = ${replacementReady};
+        window.replacementChange = true;
+      }, {capture: true, once: true});
+    })()`);
+  };
+  const replacePreview = async (path) => {
+    await prepareReplacement();
+    await upload(path);
+    await wait(replacementReady, 'replacement preview ready');
+  };
+  await prepareReplacement();
+  await evaluate(`(() => {
+    window.replacementPending = [];
+    const fetchReal = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await fetchReal(...args);
+      if ((args[0] instanceof Request ? args[0].url : String(args[0])).startsWith('blob:')) await new Promise(resolve => window.replacementPending.push(resolve));
+      return response;
+    };
+    window.replacementRestoreFetch = () => { window.fetch = fetchReal; };
+  })()`);
+  await upload(cubeZips.unit);
+  await wait(
+    'window.replacementChange && window.replacementPending.length === 1 && !window.replacementOld.isConnected',
+    'replacement load held after old canvas detached',
+  );
+  await check(
+    'old ready status is present when replacement change begins',
+    'window.replacementOldStatusReady',
+  );
+  await check(
+    'replacement does not accept stale ready during change',
+    'window.replacementStaleReady === false',
+  );
+  await check(
+    'replacement remains loading while new model is held',
+    `!${replacementReady} && !document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')`,
+  );
+  await evaluate(
+    'window.replacementRestoreFetch(); window.replacementPending.shift()()',
+  );
+  await wait(replacementReady, 'replacement canvas ready after release');
+  await check(
+    'replacement canvas is distinct and attached',
+    `(() => { const canvas = document.querySelector('canvas[aria-label="Interactive model preview"]'); return canvas?.isConnected && canvas !== window.replacementOld; })()`,
+  );
+  await replacePreview(valid);
   const checkCanvasSize = async (label) => {
     const sizes = await evaluate(`(() => {
       const canvas = document.querySelector('canvas[aria-label="Interactive model preview"]');
@@ -707,6 +842,265 @@ try {
   await wait(
     "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
     'ready after portrait check',
+  );
+  // Default Size / Model Position / native-size independence (fixed reference
+  // camera): measure the alpha bounding box of the generated PNG.
+  const modelSection = `[...document.querySelectorAll('.mti-settings details')].find(d => d.querySelector('summary').textContent.includes('Model'))`;
+  const modelInput = (label) =>
+    `[...${modelSection}.querySelectorAll('input[type=number]')].find(i => [...i.labels].some(l => l.textContent.trim() === ${JSON.stringify(label)}))`;
+  const setModelInput = async (label, text) => {
+    await evaluate(
+      `(() => { const input = ${modelInput(label)}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(text)}); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); })()`,
+    );
+    await wait(
+      `${modelInput(label)}.value === ${JSON.stringify(text)}`,
+      `${label} set to ${text}`,
+    );
+  };
+  const resetModelInput = async (label) => {
+    await evaluate(`${modelInput(label)}.nextElementSibling.click()`);
+    await wait(
+      `${modelInput(label)}.value === ${JSON.stringify(label === 'Default Size' ? '1' : '0')}`,
+      `${label} reset`,
+    );
+  };
+  const pngBox = async (zipPath) => {
+    await upload(zipPath);
+    await wait(
+      "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
+      'preview ready before box render',
+    );
+    await evaluate("document.querySelector('.mti-button--primary').click()");
+    await wait(
+      `!!document.querySelector('a[download$=".png"]')`,
+      'box render completion',
+      120000,
+    );
+    return JSON.parse(
+      await evaluate(`(async () => {
+      const image = new Image();
+      image.src = document.querySelector('a[download$=".png"]').href;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      let minX = Infinity, minY = Infinity, maxX = -1, maxY = -1;
+      for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+        if (data[(y * canvas.width + x) * 4 + 3] > 0) {
+          minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+          minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+        }
+      }
+      return JSON.stringify({ minX, minY, maxX, maxY, w: maxX - minX + 1, h: maxY - minY + 1, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 });
+    })()`),
+    );
+  };
+  await evaluate(`(() => {
+    const input = document.querySelector('.mti-settings input[type=color]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '#315779');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const baseBox = await pngBox(valid);
+  await setModelInput('Default Size', '2');
+  const bigBox = await pngBox(valid);
+  assert.ok(
+    bigBox.h > baseBox.h * 1.7 && bigBox.h < baseBox.h * 2.3,
+    `Default Size 2 should about double the silhouette: ${JSON.stringify({ baseBox, bigBox })}`,
+  );
+  console.log(
+    `PASS Default Size 1 -> 2 enlarges the silhouette ${baseBox.h} -> ${bigBox.h}`,
+  );
+  await resetModelInput('Default Size');
+  await setModelInput('Position X', '0.5');
+  const movedBox = await pngBox(valid);
+  assert.ok(
+    movedBox.cx - baseBox.cx > 90 &&
+      movedBox.cx - baseBox.cx < 170 &&
+      Math.abs(movedBox.cy - baseBox.cy) <= 20,
+    `Position X 0.5 should shift the silhouette right: ${JSON.stringify({ baseBox, movedBox })}`,
+  );
+  console.log(
+    `PASS Model Position X shifts the silhouette ${baseBox.cx} -> ${movedBox.cx}`,
+  );
+  // Real GIF decoding: every frame must keep model coverage and the opaque
+  // configured background (transparency is PNG-only).
+  const gifProbe = JSON.parse(
+    await evaluate(`(async () => {
+      const bytes = await (await fetch(document.querySelector('a[download$=".gif"]').href)).arrayBuffer();
+      const decoder = new ImageDecoder({ data: bytes, type: 'image/gif' });
+      await decoder.tracks.ready;
+      const count = decoder.tracks.selectedTrack.frameCount;
+      const bg = [0x31, 0x57, 0x79];
+      const frames = [];
+      let cornerOk = true;
+      for (let i = 0; i < count; i++) {
+        const { image } = await decoder.decode({ frameIndex: i });
+        const canvas = document.createElement('canvas');
+        canvas.width = image.displayWidth;
+        canvas.height = image.displayHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        image.close();
+        const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        let model = 0, transparent = 0, minY = Infinity, maxY = -1, sumX = 0, sumY = 0;
+        for (let p = 0; p < data.length; p += 4) {
+          if (data[p + 3] < 255) transparent++;
+          const differs = Math.max(Math.abs(data[p] - bg[0]), Math.abs(data[p + 1] - bg[1]), Math.abs(data[p + 2] - bg[2])) > 30;
+          if (differs && data[p + 3] === 255) {
+            model++;
+            const x = (p / 4) % canvas.width, y = Math.floor(p / 4 / canvas.width);
+            sumX += x; sumY += y;
+            minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+          }
+        }
+        for (let c = 0; c < 3; c++) if (Math.abs(data[c] - bg[c]) > 12) cornerOk = false;
+        frames.push({ model, transparent, height: maxY - minY + 1, cx: sumX / model, cy: sumY / model });
+      }
+      return JSON.stringify({ count, cornerOk, frames });
+    })()`),
+  );
+  const modelCounts = gifProbe.frames.map((f) => f.model);
+  const median = [...modelCounts].sort((x, y) => x - y)[
+    modelCounts.length >> 1
+  ];
+  const weak = gifProbe.frames
+    .map((f, i) => ({ i, model: f.model }))
+    .filter((f) => f.model < median * 0.5);
+  assert.ok(
+    gifProbe.count >= 2 && median > 1000,
+    `GIF decoded: ${gifProbe.count} frames, median ${median}`,
+  );
+  assert.deepEqual(weak, [], `GIF frames lost model pixels (median ${median})`);
+  assert.equal(
+    gifProbe.frames.filter((f) => f.transparent > 0).length,
+    0,
+    'GIF frames are opaque',
+  );
+  assert.ok(gifProbe.cornerOk, 'GIF background is the configured scene color');
+  const [first, quarter, half, threeQuarter] = [0, 1, 2, 3].map(
+    (i) => gifProbe.frames[Math.round((i * gifProbe.count) / 4)],
+  );
+  console.log('GIF quarter-frame centroids', {
+    first,
+    quarter,
+    half,
+    threeQuarter,
+  });
+  assert.ok(
+    first.cx > half.cx + 100 && quarter.cy < threeQuarter.cy - 100,
+    'positioned model follows the ordered z-axis turntable',
+  );
+  console.log(
+    `PASS GIF frames keep model coverage on an opaque configured background (${gifProbe.count} frames, median ${median}, min ${Math.min(...modelCounts)}); heights 46-48: ${gifProbe.frames.slice(46, 49).map((f) => f.height)}`,
+  );
+  await resetModelInput('Position X');
+  const unitBox = await pngBox(cubeZips.unit);
+  for (const name of ['huge', 'tiny']) {
+    const box = await pngBox(cubeZips[name]);
+    for (const key of ['minX', 'maxX', 'minY', 'maxY']) {
+      assert.ok(
+        Math.abs(box[key] - unitBox[key]) <= 3,
+        `${name} cube must be framed like the unit cube (${key}): ${JSON.stringify({ unitBox, box })}`,
+      );
+    }
+    console.log(`PASS native size ${name} is framed like a unit model`);
+    await upload(cubeZips[name]);
+    await wait(
+      "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
+      `${name} preview ready`,
+    );
+    const zoomPoint = await evaluate(
+      `(() => { const r = document.querySelector('canvas[aria-label="Interactive model preview"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+    );
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...zoomPoint });
+    const before = await canvasImage();
+    await cdp('Input.dispatchMouseEvent', {
+      type: 'mouseWheel',
+      ...zoomPoint,
+      deltaX: 0,
+      deltaY: -120,
+    });
+    await delay(300);
+    const zoomedIn = await canvasImage();
+    await cdp('Input.dispatchMouseEvent', {
+      type: 'mouseWheel',
+      ...zoomPoint,
+      deltaX: 0,
+      deltaY: 600,
+    });
+    await delay(300);
+    const zoomedOut = await canvasImage();
+    assert.notEqual(zoomedIn, before, `${name} preview zooms in`);
+    assert.notEqual(zoomedOut, zoomedIn, `${name} preview zooms out`);
+    console.log(`PASS ${name} preview zoom moves in and out`);
+  }
+  // Zoom-in is bounded by the rig's bounding sphere: after a maximum zoom-in
+  // the camera stays outside the model (a flat model never fills the canvas).
+  const maxZoomCoverage = async (zipPath) => {
+    await replacePreview(zipPath);
+    const zoomPoint = await evaluate(
+      `(async () => { const canvas = await ${currentCanvasAfterFrames}('canvas[aria-label="Interactive model preview"]', true); const r = canvas.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+    );
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...zoomPoint });
+    for (let i = 0; i < 40; i++) {
+      await cdp('Input.dispatchMouseEvent', {
+        type: 'mouseWheel',
+        ...zoomPoint,
+        deltaX: 0,
+        deltaY: -120,
+      });
+    }
+    await delay(500);
+    return evaluate(`(async () => {
+      const preview = await ${currentCanvasAfterFrames}('canvas[aria-label="Interactive model preview"]', true);
+      const image = new Image();
+      image.src = preview.toDataURL();
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      let opaque = 0;
+      for (let p = 3; p < data.length; p += 4) if (data[p] > 0) opaque++;
+      return opaque / (canvas.width * canvas.height);
+    })()`);
+  };
+  const triangleCoverage = await maxZoomCoverage(valid);
+  const cubeCoverage = await maxZoomCoverage(cubeZips.unit);
+  console.log(
+    `maximum zoom-in coverage: triangle ${triangleCoverage.toFixed(3)}, unit cube ${cubeCoverage.toFixed(3)}`,
+  );
+  assert.ok(
+    triangleCoverage > 0.05 && triangleCoverage < 0.75,
+    `maximum zoom-in must keep the camera outside a flat model: coverage ${triangleCoverage}`,
+  );
+  console.log('PASS maximum zoom-in keeps the camera outside the model bounds');
+  for (const size of ['0.5', '1', '2']) {
+    await setModelInput('Default Size', size);
+    for (const position of ['0', '0.2']) {
+      await setModelInput('Position X', position);
+      const coverage = await maxZoomCoverage(valid);
+      console.log(
+        `maximum zoom-in size ${size}, offset ${position}: ${coverage}`,
+      );
+      assert.ok(
+        coverage > 0.05 && coverage < 0.75,
+        `maximum zoom must retain the flat model outside the camera at size ${size}, offset ${position}: ${coverage}`,
+      );
+    }
+  }
+  await resetModelInput('Default Size');
+  await resetModelInput('Position X');
+  await upload(valid);
+  await wait(
+    "document.querySelector('.mti-view-head .mti-tag')?.textContent.includes('ready')",
+    'ready after model rig checks',
   );
   // Use a separate document with no pre-existing React root. The real App is
   // mounted once here and explicitly unmounted for lifecycle assertions.

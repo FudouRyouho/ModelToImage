@@ -218,6 +218,7 @@ const Settings: React.FC = () => {
             dispatch(updateModelPosition({ [axis]: value }))
           }
           path="model.position"
+          range={CONFIG_RANGES.modelPosition}
         />
 
         <NumberInput
@@ -225,7 +226,7 @@ const Settings: React.FC = () => {
           value={config.model.defaultSize}
           onChange={(value) => dispatch(updateModelSize(value))}
           onReset={() => dispatch(resetOption({ path: 'model.defaultSize' }))}
-          min={1}
+          range={CONFIG_RANGES.modelSize}
           notifyOnReset={{
             type: 'success',
             message: 'Model default size has been reset to default value',

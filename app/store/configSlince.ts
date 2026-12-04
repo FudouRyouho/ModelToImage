@@ -165,6 +165,19 @@ const sanitizeNumbers = (config: ConfigState): ConfigState => {
         ),
       },
     },
+    model: {
+      ...config.model,
+      defaultSize: clampToRange(
+        R.modelSize,
+        config.model.defaultSize,
+        d.model.defaultSize,
+      ),
+      position: {
+        x: clampToRange(R.modelPosition, config.model.position.x, 0),
+        y: clampToRange(R.modelPosition, config.model.position.y, 0),
+        z: clampToRange(R.modelPosition, config.model.position.z, 0),
+      },
+    },
     animation: {
       ...config.animation,
       totalFrames: clampToRange(
@@ -314,11 +327,23 @@ const configSlice = createSlice({
       saveConfig(state);
     },
     updateModelPosition: (state, action: PayloadAction<Vector3Update>) => {
-      state.model.position = { ...state.model.position, ...action.payload };
+      const next = { ...state.model.position, ...action.payload };
+      for (const axis of ['x', 'y', 'z'] as const) {
+        next[axis] = clampToRange(
+          CONFIG_RANGES.modelPosition,
+          next[axis],
+          state.model.position[axis],
+        );
+      }
+      state.model.position = next;
       saveConfig(state);
     },
     updateModelSize: (state, action: PayloadAction<number>) => {
-      state.model.defaultSize = action.payload;
+      state.model.defaultSize = clampToRange(
+        CONFIG_RANGES.modelSize,
+        action.payload,
+        state.model.defaultSize,
+      );
       saveConfig(state);
     },
     updateOutput: (

@@ -237,3 +237,52 @@ void test('findRangeError rejects an out-of-range aspect override only', () => {
     'Camera aspect must be between 0.25 and 4.',
   );
 });
+
+void test('model ranges: default size 0.1-10 step 0.1, position -10..10 step 0.1', () => {
+  assert.deepEqual(CONFIG_RANGES.modelSize, {
+    min: 0.1,
+    max: 10,
+    step: 0.1,
+    integer: false,
+  });
+  assert.deepEqual(CONFIG_RANGES.modelPosition, {
+    min: -10,
+    max: 10,
+    step: 0.1,
+    integer: false,
+  });
+});
+
+void test('findRangeError reports model size and position', () => {
+  const m = defaultConfig.model;
+  const with_ = (model: object) => ({ ...defaultConfig, model });
+  assert.equal(findRangeError(defaultConfig), null);
+  assert.equal(
+    findRangeError(with_({ ...m, defaultSize: 0 })),
+    'Model size must be between 0.1 and 10.',
+  );
+  assert.equal(
+    findRangeError(with_({ ...m, position: { x: 0, y: 11, z: 0 } })),
+    'Model position Y must be between -10 and 10.',
+  );
+});
+
+void test('model size and position clamp in reducers and on load', async () => {
+  const { mod } = await loadSlice();
+  let state = mod.default(undefined, { type: 'init' });
+  state = mod.default(state, mod.updateModelSize(99));
+  assert.equal(state.model.defaultSize, 10);
+  state = mod.default(state, mod.updateModelSize(0));
+  assert.equal(state.model.defaultSize, 0.1);
+  state = mod.default(state, mod.updateModelPosition({ x: -50, z: 3 }));
+  assert.deepEqual(state.model.position, { x: -10, y: 0, z: 3 });
+  const loaded = await loadSlice(
+    JSON.stringify({
+      ...defaultConfig,
+      model: { defaultSize: 500, position: { x: 99, y: -99, z: 1 } },
+    }),
+  );
+  const s = loaded.mod.default(undefined, { type: 'init' });
+  assert.equal(s.model.defaultSize, 10);
+  assert.deepEqual(s.model.position, { x: 10, y: -10, z: 1 });
+});

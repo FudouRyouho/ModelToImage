@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { defaultConfig } from '../config/customConfig';
 import {
   RENDER_RENDERER_MESSAGE,
   RendererCreationError,
   SceneManager,
   fitDistance,
+  referenceFraming,
 } from './SceneManager';
 
 class TestProgressEvent extends Event {
@@ -31,6 +33,10 @@ function scene(): SceneManager {
     currentObject: null,
     scene: new THREE.Scene(),
     prepareModel() {},
+    config: defaultConfig,
+    camera: new THREE.PerspectiveCamera(),
+    controls: null,
+    containerSized: false,
   }) as SceneManager;
 }
 
@@ -152,5 +158,49 @@ void test('fitDistance moves back for portrait and never clips a sphere', () => 
       const half = Math.min(v, h) / 2;
       assert.ok(distance * Math.sin(half) >= maxDim / 2);
     }
+  }
+});
+
+void test('referenceFraming fits a 1-unit model and derives clip planes and zoom bounds', () => {
+  const f = referenceFraming(75, 2);
+  assert.equal(f.distance, fitDistance(1, 75, 2));
+  assert.equal(f.near, f.distance / 100);
+  assert.equal(f.far, f.distance + 100);
+  assert.ok(f.minDistance >= 0.25 * f.distance);
+  assert.ok(f.maxDistance >= 6 * f.distance);
+  assert.ok(referenceFraming(75, 0.5).distance > f.distance);
+});
+
+const UNIT_RADIUS = Math.sqrt(3) / 2;
+
+void test('referenceFraming keeps the camera outside the unit reference bounding sphere', () => {
+  for (const [fov, aspect] of [
+    [75, 1],
+    [20, 0.25],
+    [120, 4],
+  ] as const) {
+    assert.ok(
+      referenceFraming(fov, aspect).minDistance >= UNIT_RADIUS,
+      `${fov}/${aspect}`,
+    );
+  }
+});
+
+void test('referenceFraming orbit bounds follow Default Size, position and radius', () => {
+  const base = referenceFraming(75, 1);
+  const sized = referenceFraming(75, 1, { defaultSize: 2 });
+  assert.ok(sized.minDistance >= 1.05 * 2 * UNIT_RADIUS - 1e-9);
+  const moved = referenceFraming(75, 1, {
+    defaultSize: 1,
+    position: { x: 3, y: 4, z: 0 },
+  });
+  assert.ok(moved.minDistance >= 1.05 * (5 + UNIT_RADIUS) - 1e-9);
+  const flat = referenceFraming(75, 1, { radius: 0.5 });
+  assert.ok(flat.minDistance < base.minDistance);
+  assert.ok(flat.minDistance >= 1.05 * 0.5 - 1e-9);
+  for (const f of [base, sized, moved, flat]) {
+    assert.ok(f.maxDistance >= 2 * f.minDistance - 1e-9);
+    assert.ok(f.maxDistance >= 6 * f.distance - 1e-9);
+    assert.ok(f.minDistance >= 0.25 * f.distance - 1e-9);
   }
 });
