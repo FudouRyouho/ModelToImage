@@ -308,3 +308,27 @@ void test('resetOption restores transparentBackground to false', async () => {
   );
   assert.equal(state.output.transparentBackground, false);
 });
+
+void test('autoRotate (preview turntable) defaults to false but a stored value is kept without a rewrite', async () => {
+  assert.equal(defaultConfig.animation.autoRotate, false);
+  for (const stored of [true, false]) {
+    const raw = JSON.stringify({
+      ...defaultConfig,
+      animation: { ...defaultConfig.animation, autoRotate: stored },
+    });
+    const { mod, store } = await loadSlice(raw);
+    const state = mod.default(undefined, { type: 'init' });
+    assert.equal(state.animation.autoRotate, stored);
+    assert.equal(store.get('appConfig'), raw);
+  }
+  const { mod } = await loadSlice();
+  const state = mod.default(undefined, { type: 'init' });
+  assert.equal(state.animation.autoRotate, false);
+  const on = mod.default(state, mod.updateAnimation({ autoRotate: true }));
+  assert.equal(on.animation.autoRotate, true);
+  assert.equal(
+    mod.default(on, mod.resetOption({ path: 'animation.autoRotate' })).animation
+      .autoRotate,
+    false,
+  );
+});

@@ -7,6 +7,7 @@ import { resolveProjectionAspect } from '~/config/configRanges';
 import { computeOutputGate } from '~/utils/outputGate';
 import { buildModelRig } from '~/utils/modelRig';
 import { applyClearState, resolveClearState } from '~/utils/sceneBackground';
+import { frameAngle } from '~/utils/turntable';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 export const PREVIEW_RENDERER_MESSAGE =
@@ -316,6 +317,18 @@ export class SceneManager {
     }
   }
 
+  /**
+   * Live preview turntable: rotates the rig root about one axis and leaves the
+   * camera, the orbit controls and the holder untouched. Angle 0 is output
+   * frame 0.
+   */
+  setTurntableAngle(angle: number, axis: 'x' | 'y' | 'z'): void {
+    const root = this.currentObject;
+    if (!root) return;
+    root.rotation.set(0, 0, 0);
+    root.rotation[axis] = angle;
+  }
+
   async captureFrames(): Promise<string[]> {
     if (!this.currentObject || this.isDisposed || this.rendererReleased) {
       throw new Error('No model loaded or SceneManager has been disposed');
@@ -325,7 +338,7 @@ export class SceneManager {
     const { totalFrames, rotationAxis } = this.config.animation;
 
     for (let i = 0; i < totalFrames; i++) {
-      const rotation = (i * Math.PI * 2) / totalFrames;
+      const rotation = frameAngle(i, totalFrames);
 
       switch (rotationAxis) {
         case 'x':

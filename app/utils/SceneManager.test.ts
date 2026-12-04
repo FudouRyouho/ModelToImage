@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { defaultConfig } from '../config/customConfig';
+import { frameAngle } from './turntable';
 import {
   RENDER_RENDERER_MESSAGE,
   RendererCreationError,
@@ -298,4 +299,58 @@ void test('updateConfig re-applies the clear color and alpha to a live renderer'
     { hex: 0x445566, alpha: 1 },
     { hex: 0x445566, alpha: 0 },
   ]);
+});
+
+void test('captureFrames rotates the root by frameAngle on the configured axis only', async () => {
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const root = new THREE.Group();
+    const seen: number[][] = [];
+    const manager = scene();
+    Object.assign(manager, {
+      currentObject: root,
+      rendererReleased: false,
+      config: {
+        ...defaultConfig,
+        animation: {
+          ...defaultConfig.animation,
+          totalFrames: 7,
+          rotationAxis: axis,
+        },
+      },
+      renderer: {
+        render: () =>
+          seen.push([root.rotation.x, root.rotation.y, root.rotation.z]),
+        domElement: { toDataURL: () => 'frame' },
+      },
+    });
+    const frames = await manager.captureFrames();
+    assert.equal(frames.length, 7);
+    seen.forEach((rotation, i) => {
+      const expected = [0, 0, 0];
+      expected['xyz'.indexOf(axis)] = frameAngle(i, 7);
+      assert.deepEqual(rotation, expected);
+      assert.equal(frameAngle(i, 7), (i * Math.PI * 2) / 7);
+    });
+  }
+});
+
+void test('setTurntableAngle rotates only the root on one axis and zero resets it', () => {
+  const root = new THREE.Group();
+  const manager = scene();
+  Object.assign(manager, { currentObject: root });
+  manager.setTurntableAngle(1.5, 'z');
+  assert.deepEqual(
+    [root.rotation.x, root.rotation.y, root.rotation.z],
+    [0, 0, 1.5],
+  );
+  manager.setTurntableAngle(0.5, 'x');
+  assert.deepEqual(
+    [root.rotation.x, root.rotation.y, root.rotation.z],
+    [0.5, 0, 0],
+  );
+  manager.setTurntableAngle(0, 'x');
+  assert.deepEqual(
+    [root.rotation.x, root.rotation.y, root.rotation.z],
+    [0, 0, 0],
+  );
 });
