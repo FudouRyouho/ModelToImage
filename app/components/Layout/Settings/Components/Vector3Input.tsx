@@ -44,13 +44,13 @@ const Vector3Input: React.FC<IProps> = ({
     }
   };
   return (
-    <div className={`text-center space-y-2 ${className}`}>
+    <div className={`mti-vector ${className}`}>
       <span id={`${id}-group`} className="text-sm">
         {label}
       </span>
       <div className="grid grid-cols-1 gap-2">
         {(['x', 'y', 'z'] as const).map((axis) => (
-          <div key={axis} className="flex items-center justify-start gap-2">
+          <div key={axis} className="mti-settings-row">
             <label htmlFor={`${id}-${axis}`} className="text-xs w-6">
               <span className="sr-only">{label} </span>
               {axis.toUpperCase()}

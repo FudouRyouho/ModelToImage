@@ -33,7 +33,6 @@ const Settings: React.FC = () => {
     <div className="mti-settings-list">
       {/* Camera Settings */}
       <SettingsCard label="Camera" Icon={Camera}>
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         <NumberInput
           label="FOV"
           value={config.camera.fov}
@@ -47,7 +46,6 @@ const Settings: React.FC = () => {
           }}
         />
 
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         <Vector3Input
           label="Position"
           value={config.camera.position}
@@ -56,7 +54,6 @@ const Settings: React.FC = () => {
           }
           path="camera.position"
         />
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         <NumberInput
           label="Aspect"
           value={config.camera.aspect}
@@ -71,7 +68,6 @@ const Settings: React.FC = () => {
       </SettingsCard>
       {/* Scene Settings */}
       <SettingsCard label="Scene" Icon={Monitor}>
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         <ColorInput
           label="Background"
           value={config.scene.background}
@@ -82,7 +78,6 @@ const Settings: React.FC = () => {
             message: 'Scene background color has been reset to default value',
           }}
         />
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         <NumberInput
           label="Fog Density"
           value={config.scene.fog?.density || 0}
@@ -101,7 +96,6 @@ const Settings: React.FC = () => {
       </SettingsCard>
       {/* Lighting Settings */}
       <SettingsCard label="Lighting" Icon={Sun}>
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         <div className="space-y-2">
           <h4 className="text-sm font-medium">Ambient Light</h4>
           <ColorInput
@@ -117,7 +111,6 @@ const Settings: React.FC = () => {
                 'Ambiental Lighting color has been reset to default value',
             }}
           />
-          <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
           <NumberInput
             label="Intensity"
             value={config.lighting.ambient.intensity}
@@ -136,7 +129,6 @@ const Settings: React.FC = () => {
                 'Ambient lighting Intensity has been reset to default value',
             }}
           />
-          <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         </div>
         <div className="space-y-2">
           <h4 className="text-sm font-medium">Directional Light</h4>
@@ -153,7 +145,6 @@ const Settings: React.FC = () => {
                 'Directional Lighting color has been reset to default value',
             }}
           />
-          <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
           <NumberInput
             label="Intensity"
             value={config.lighting.directional.intensity}
@@ -172,7 +163,6 @@ const Settings: React.FC = () => {
                 'Direcional lighting intensity has been reset to default value',
             }}
           />
-          <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
           <Vector3Input
             label="Position"
             value={config.lighting.directional.position}
@@ -185,7 +175,6 @@ const Settings: React.FC = () => {
       </SettingsCard>
       {/* Animation Settings */}
       <SettingsCard label="Animation" Icon={Play}>
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         <NumberInput
           label="Total Frames"
           value={config.animation.totalFrames}
@@ -201,7 +190,6 @@ const Settings: React.FC = () => {
             message: 'Animation Frames has been reset to default value',
           }}
         />
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
 
         <NumberInput
           label="FPS"
@@ -214,7 +202,6 @@ const Settings: React.FC = () => {
             message: 'Animation FPS has been reset to default value',
           }}
         />
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
 
         <div className="space-y-2">
           <SelectMenu
@@ -255,7 +242,6 @@ const Settings: React.FC = () => {
       </SettingsCard>
       {/* Model Settings */}
       <SettingsCard label="Model" Icon={Box}>
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         <Vector3Input
           label="Scale"
           value={config.model.scale}
@@ -264,7 +250,6 @@ const Settings: React.FC = () => {
           }
           path="model.scale"
         />
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
 
         <Vector3Input
           label="Position"
@@ -274,7 +259,6 @@ const Settings: React.FC = () => {
           }
           path="model.position"
         />
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
 
         <NumberInput
           label="Default Size"
@@ -290,7 +274,6 @@ const Settings: React.FC = () => {
       </SettingsCard>
       {/* Output Settings */}
       <SettingsCard label="Output" Icon={Download}>
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         <NumberInput
           label="Width"
           value={config.output.width}
@@ -302,7 +285,6 @@ const Settings: React.FC = () => {
             message: 'Output width has been reset to default value',
           }}
         />
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
 
         <NumberInput
           label="Height"
@@ -315,10 +297,8 @@ const Settings: React.FC = () => {
             message: 'Output Height has been reset to default value',
           }}
         />
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
 
         <p>PNG + GIF are generated on every run.</p>
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
 
         <NumberInput
           label="Quality"
@@ -335,7 +315,6 @@ const Settings: React.FC = () => {
       </SettingsCard>
       {/* Preview Settings */}
       <SettingsCard label="Preview" Icon={Image}>
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         <NumberInput
           label="Width"
           value={config.preview.width}
@@ -347,7 +326,6 @@ const Settings: React.FC = () => {
             message: 'Preview width has been reset to default value',
           }}
         />
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         <NumberInput
           label="Height"
           value={config.preview.height}
@@ -359,7 +337,6 @@ const Settings: React.FC = () => {
             message: 'Preview Height has been reset to default value',
           }}
         />
-        <div className="w-[80%] h-[1px] bg-white/10 my-2 mx-4" />
         <NumberInput
           label="Quality"
           value={config.preview.quality}
