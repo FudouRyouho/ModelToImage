@@ -45,12 +45,12 @@ export class SceneManager {
       preserveDrawingBuffer: true,
     });
 
-    
+
 
     const { width, height, backgroundColor } = isPreview ? this.config.preview : this.config.output ;
     renderer.setSize(width, height);
     renderer.setClearColor(backgroundColor, 0);
-    
+
     //renderer.shadowMap.enabled = true;
     //renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -260,14 +260,14 @@ export class SceneManager {
     if (!this.currentObject || this.isDisposed) {
       throw new Error("No model loaded or SceneManager has been disposed");
     }
-  
+
 
     this.renderer.render(this.scene, this.camera);
     const frame = this.renderer.domElement.toDataURL("image/png");
-  
+
 
     await new Promise((resolve) => setTimeout(resolve, 0));
-  
+
     return frame;
   }
 
