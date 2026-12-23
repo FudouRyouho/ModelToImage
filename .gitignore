@@ -9,3 +9,8 @@ public/assets/
 /odd/
 design/
 /.unison-paths
+
+# Local agent tooling
+/.atl/
+/.codegraph/
+/.claude/
