@@ -24,7 +24,8 @@ export function ModelProcessor({
 }: ModelProcessorProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     let result: RenderModelJobResult | null = null;
     const releaseResult = () => {
       if (!result) return;
@@ -34,7 +35,7 @@ export function ModelProcessor({
     };
     const run = async () => {
       await Promise.resolve();
-      if (!active || !session.isActive() || !canvas.current) return;
+      if (signal.aborted || !session.isActive() || !canvas.current) return;
       const release = session.acquire();
       let scene: SceneManager | undefined;
       let failure: string | undefined;
@@ -43,24 +44,24 @@ export function ModelProcessor({
         result = await renderModelJob(session.imported.model, scene, config, {
           createLoadingManager: session.imported.createLoadingManager,
           view,
-          isActive: () => active && session.isActive(),
+          signal,
           onProgress: (stage) => {
-            if (active && session.isActive()) onProgress(stage);
+            if (!signal.aborted && session.isActive()) onProgress(stage);
           },
         });
-        if (!active || !session.isActive()) releaseResult();
+        if (signal.aborted || !session.isActive()) releaseResult();
       } catch (error) {
         failure =
           error instanceof Error ? error.message : 'Unable to process ZIP';
       } finally {
         scene?.dispose();
         release();
-        if (active && session.isActive()) onSettled(result, failure);
+        if (!signal.aborted && session.isActive()) onSettled(result, failure);
       }
     };
     void run();
     return () => {
-      active = false;
+      controller.abort();
       releaseResult();
     };
   }, [session, config, view, onProgress, onSettled]);

@@ -18,8 +18,8 @@ export interface RenderModelJobOptions {
   view?: CameraViewSnapshot | null;
   /** Creates a fresh isolated manager; caller keeps package URLs alive until job settles. */
   createLoadingManager?: (this: void) => LoadingManager;
-  /** Checked before loading and before creating URLs; does not cancel in-flight work. */
-  isActive?: () => boolean;
+  /** Stops capture and encoding; model loading finishes and is then discarded. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -32,27 +32,28 @@ export async function renderModelJob(
   config: customConfig,
   {
     onProgress,
-    isActive,
+    signal,
     createLoadingManager,
     view,
   }: RenderModelJobOptions = {},
 ): Promise<RenderModelJobResult | null> {
-  if (isActive && !isActive()) return null;
+  if (signal?.aborted) return null;
 
   try {
     onProgress?.('loading');
     await sceneManager.loadModel(model, createLoadingManager);
+    signal?.throwIfAborted();
     if (view) sceneManager.applyView(view);
 
     onProgress?.('rendering');
-    const frames = await sceneManager.captureFrames();
+    const frames = await sceneManager.captureFrames(signal);
 
     onProgress?.('generating');
     const gifGenerator = new IMGGenerator(config);
-    const gifBlob = await gifGenerator.createGIF(frames);
+    const gifBlob = await gifGenerator.createGIF(frames, signal);
     const pngBlob = await gifGenerator.createPNG(frames[0]!);
 
-    if (isActive && !isActive()) return null;
+    signal?.throwIfAborted();
 
     onProgress?.('saving');
     const gifUrl = URL.createObjectURL(gifBlob);
@@ -60,6 +61,7 @@ export async function renderModelJob(
 
     return { model, gifUrl, pngUrl };
   } catch (error) {
+    if (signal?.aborted) return null;
     console.error(`Error processing model ${model.name}:`, error);
     throw error;
   }

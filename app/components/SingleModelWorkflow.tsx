@@ -114,6 +114,16 @@ export default function SingleModelWorkflow() {
     updateErrors({ type: 'preview-ready' });
   }, []);
 
+  // Unmounting ModelProcessor aborts its job and releases what it holds.
+  const cancel = () => {
+    setJob(null);
+    setBusy(false);
+    setStage('');
+    dispatch(
+      addNotification({ type: 'info', message: 'Generation cancelled' }),
+    );
+  };
+
   const start = () => {
     if (!session || busy || previewStatus !== 'ready') return;
     const view = preview.current?.snapshotView();
@@ -415,10 +425,15 @@ export default function SingleModelWorkflow() {
               </div>
             )}
             {busy && (
-              <p className="mti-stage-status mti-status" role="status">
-                <span className="mti-status__spinner" aria-hidden="true" />
-                Status: {stage}
-              </p>
+              <div className="mti-stage-status">
+                <p className="mti-status" role="status">
+                  <span className="mti-status__spinner" aria-hidden="true" />
+                  Status: {stage}
+                </p>
+                <button type="button" className="mti-button" onClick={cancel}>
+                  Cancel
+                </button>
+              </div>
             )}
             {session && mode === 'model' && (
               <div className="mti-controls">

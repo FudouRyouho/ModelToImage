@@ -380,7 +380,7 @@ export class SceneManager {
     root.rotation[axis] = angle;
   }
 
-  async captureFrames(): Promise<string[]> {
+  async captureFrames(signal?: AbortSignal): Promise<string[]> {
     if (!this.currentObject || this.isDisposed || this.rendererReleased) {
       throw new Error('No model loaded or SceneManager has been disposed');
     }
@@ -389,6 +389,7 @@ export class SceneManager {
     const { totalFrames, rotationAxis } = this.config.animation;
 
     for (let i = 0; i < totalFrames; i++) {
+      signal?.throwIfAborted();
       const rotation = frameAngle(i, totalFrames);
 
       switch (rotationAxis) {
@@ -408,6 +409,7 @@ export class SceneManager {
       frames.push(frame);
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
+    signal?.throwIfAborted();
 
     return frames;
   }
