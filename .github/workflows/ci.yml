@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      # TODO(#26): temporary ceiling for the two existing
+      # react-hooks/exhaustive-deps warnings. It may only go down, to 0.
+      - run: npm run lint -- --max-warnings 2
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run test:spa
