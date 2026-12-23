@@ -2,10 +2,8 @@ import type { LoadingManager } from 'three';
 import type { customConfig } from '~/config/customConfig';
 import type { ModelInfo } from '../types/models';
 import { IMGGenerator } from './GIFGenerator';
+import type { GenerationProgress } from './generationProgress';
 import type { CameraViewSnapshot, SceneManager } from './SceneManager';
-
-export type RenderModelJobStage =
-  'generating' | 'loading' | 'rendering' | 'saving';
 
 export interface RenderModelJobResult {
   model: ModelInfo;
@@ -14,12 +12,12 @@ export interface RenderModelJobResult {
 }
 
 export interface RenderModelJobOptions {
-  onProgress?: (stage: RenderModelJobStage) => void;
+  onProgress?: (progress: GenerationProgress) => void;
   view?: CameraViewSnapshot | null;
   /** Creates a fresh isolated manager; caller keeps package URLs alive until job settles. */
   createLoadingManager?: (this: void) => LoadingManager;
-  /** Checked before loading and before creating URLs; does not cancel in-flight work. */
-  isActive?: () => boolean;
+  /** Stops capture and encoding; model loading finishes and is then discarded. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -32,34 +30,39 @@ export async function renderModelJob(
   config: customConfig,
   {
     onProgress,
-    isActive,
+    signal,
     createLoadingManager,
     view,
   }: RenderModelJobOptions = {},
 ): Promise<RenderModelJobResult | null> {
-  if (isActive && !isActive()) return null;
+  if (signal?.aborted) return null;
 
   try {
-    onProgress?.('loading');
+    onProgress?.({ phase: 'loading' });
     await sceneManager.loadModel(model, createLoadingManager);
+    signal?.throwIfAborted();
     if (view) sceneManager.applyView(view);
 
-    onProgress?.('rendering');
-    const frames = await sceneManager.captureFrames();
+    const frames = await sceneManager.captureFrames(signal, (done, total) =>
+      onProgress?.({ phase: 'rendering', done, total }),
+    );
 
-    onProgress?.('generating');
+    onProgress?.({ phase: 'encoding', ratio: 0 });
     const gifGenerator = new IMGGenerator(config);
-    const gifBlob = await gifGenerator.createGIF(frames);
+    const gifBlob = await gifGenerator.createGIF(frames, signal, (ratio) =>
+      onProgress?.({ phase: 'encoding', ratio }),
+    );
     const pngBlob = await gifGenerator.createPNG(frames[0]!);
 
-    if (isActive && !isActive()) return null;
+    signal?.throwIfAborted();
 
-    onProgress?.('saving');
+    onProgress?.({ phase: 'saving' });
     const gifUrl = URL.createObjectURL(gifBlob);
     const pngUrl = URL.createObjectURL(pngBlob);
 
     return { model, gifUrl, pngUrl };
   } catch (error) {
+    if (signal?.aborted) return null;
     console.error(`Error processing model ${model.name}:`, error);
     throw error;
   }

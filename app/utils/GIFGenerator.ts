@@ -4,13 +4,15 @@ import Worker from 'gif.js/dist/gif.worker.js?url';
 import type { customConfig } from '~/config/customConfig';
 import { normalizeErrorReason } from '~/utils/normalizeErrorReason';
 import { addGifFrames } from '~/utils/gifFrames';
+import { releaseGifWorkers, type GifWorkerOwner } from '~/utils/gifWorkers';
 
-type GIFEncoder = InstanceType<typeof GIF> & {
-  on(
-    event: 'error',
-    listener: (error: unknown) => void,
-  ): InstanceType<typeof GIF>;
-};
+type GIFEncoder = GifWorkerOwner &
+  InstanceType<typeof GIF> & {
+    on(
+      event: 'error',
+      listener: (error: unknown) => void,
+    ): InstanceType<typeof GIF>;
+  };
 
 export class IMGGenerator {
   private img: GIFEncoder;
@@ -27,8 +29,18 @@ export class IMGGenerator {
     }) as GIFEncoder;
   }
 
-  async createGIF(frames: string[]): Promise<Blob> {
-    return new Promise((resolve, reject) => {
+  /** Workers are terminated once this settles: finished, failed or aborted. */
+  async createGIF(
+    frames: string[],
+    signal?: AbortSignal,
+    onProgress?: (ratio: number) => void,
+  ): Promise<Blob> {
+    signal?.throwIfAborted();
+    let onAbort: (() => void) | undefined;
+    const encoded = new Promise<Blob>((resolve, reject) => {
+      onAbort = () => reject(signal?.reason as Error);
+      signal?.addEventListener('abort', onAbort, { once: true });
+
       if (this.config.debug === 'normal') {
         console.log('Starting GIF creation...');
       }
@@ -39,6 +51,8 @@ export class IMGGenerator {
         }
         resolve(blob);
       });
+
+      if (onProgress) this.img.on('progress', onProgress);
 
       this.img.on('error', (error: unknown) => {
         console.error('Error during GIF creation:', error);
@@ -58,6 +72,7 @@ export class IMGGenerator {
             img.src = frame;
           }),
         (img) => {
+          signal?.throwIfAborted();
           // GIF is opaque; composite each frame over the configured background.
           const flat = document.createElement('canvas');
           flat.width = this.config.output.width;
@@ -74,6 +89,7 @@ export class IMGGenerator {
         },
       )
         .then(() => {
+          signal?.throwIfAborted();
           if (this.config.debug === 'normal') {
             console.log('All frames added, starting render...');
           }
@@ -81,6 +97,12 @@ export class IMGGenerator {
         })
         .catch(reject);
     });
+    try {
+      return await encoded;
+    } finally {
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
+      releaseGifWorkers(this.img);
+    }
   }
 
   async createPNG(frame: string): Promise<Blob> {

@@ -713,3 +713,45 @@ void test('pan, reset and damping are no-ops without controls', () => {
     manager.setDamping(false);
   });
 });
+
+void test('captureFrames stops between frames once the signal aborts', async () => {
+  const controller = new AbortController();
+  let rendered = 0;
+  const manager = scene();
+  Object.assign(manager, {
+    currentObject: new THREE.Group(),
+    rendererReleased: false,
+    renderer: {
+      render: () => {
+        if (++rendered === 3) controller.abort();
+      },
+      domElement: { toDataURL: () => 'frame' },
+    },
+  });
+  await assert.rejects(manager.captureFrames(controller.signal), {
+    name: 'AbortError',
+  });
+  assert.equal(rendered, 3);
+  await assert.rejects(manager.captureFrames(controller.signal), {
+    name: 'AbortError',
+  });
+  assert.equal(rendered, 3);
+});
+
+void test('captureFrames reports each captured frame', async () => {
+  const seen: string[] = [];
+  const manager = scene();
+  Object.assign(manager, {
+    currentObject: new THREE.Group(),
+    rendererReleased: false,
+    config: {
+      ...defaultConfig,
+      animation: { ...defaultConfig.animation, totalFrames: 3 },
+    },
+    renderer: { render() {}, domElement: { toDataURL: () => 'frame' } },
+  });
+  await manager.captureFrames(undefined, (done, total) =>
+    seen.push(`${done}/${total}`),
+  );
+  assert.deepEqual(seen, ['1/3', '2/3', '3/3']);
+});
