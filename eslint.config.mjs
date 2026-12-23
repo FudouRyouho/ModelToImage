@@ -60,7 +60,12 @@ export default tseslint.config(
     },
   },
   {
-    files: ['app/**/*.test.ts', 'tests/**/*.{js,mjs,cjs}', 'vite.config.ts'],
+    files: [
+      'app/**/*.test.ts',
+      'tests/**/*.{js,mjs,cjs}',
+      'vite.config.ts',
+      'vitest.config.ts',
+    ],
     languageOptions: {
       globals: globals.node,
     },

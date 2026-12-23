@@ -87,7 +87,7 @@ npm run format:check
 npm run test:docker
 ```
 
-`test:spa` compila el paquete de producción y comprueba los archivos generados, incluido el archivo de trabajo que utiliza el codificador de GIF. `test:docker` requiere Docker y curl; verifica la página, el endpoint de salud y los recursos estáticos del contenedor. `format:check` valida el formato; ejecutá `npm run format` para aplicarlo. Estas pruebas automatizadas no reemplazan una ejecución en un navegador con WebGL usando tu propio paquete de modelos.
+`npm test` corre dos grupos: `test:unit` (`node:test`, archivos `*.test.ts` de `app/utils` y `app/store`) y `test:components` (Vitest con jsdom, archivos `*.test.tsx` en cualquier carpeta de `app`). `test:spa` compila el paquete de producción y comprueba los archivos generados, incluido el archivo de trabajo que utiliza el codificador de GIF. `test:docker` requiere Docker y curl; verifica la página, el endpoint de salud y los recursos estáticos del contenedor. `format:check` valida el formato; ejecutá `npm run format` para aplicarlo. Estas pruebas automatizadas no reemplazan una ejecución en un navegador con WebGL usando tu propio paquete de modelos.
 
 La integración continua (`.github/workflows/ci.yml`) ejecuta estas verificaciones, salvo `test:docker`, en cada pull request y en cada push a `master`, con Node 22. El lint falla ante cualquier advertencia.
 
