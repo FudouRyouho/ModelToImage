@@ -203,14 +203,14 @@
 .mti-disclosure summary:active {
   background: var(--mti-button-background-pressed);
 }
-.mti-button:not(:disabled):hover,
+.mti-button:not(:disabled, [aria-disabled='true']):hover,
 .mti-legacy-button:not(:disabled):hover,
 .mti-tabs button:hover,
 .mti-segmented button:not(:disabled):not([aria-pressed='true']):hover {
   color: var(--mti-link-color);
   background: var(--mti-highlight-hover);
 }
-.mti-button:not(:disabled):active,
+.mti-button:not(:disabled, [aria-disabled='true']):active,
 .mti-legacy-button:not(:disabled):active,
 .mti-tabs button:active {
   color: var(--mti-link-color);
@@ -288,6 +288,7 @@
 }
 
 .mti-button:disabled,
+.mti-button[aria-disabled='true'],
 .mti-segmented button:disabled,
 .mti-field input:disabled,
 .mti-field select:disabled,

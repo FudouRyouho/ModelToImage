@@ -125,11 +125,8 @@ export default function SingleModelWorkflow() {
 
   // Unmounting ModelProcessor aborts its job and releases what it holds.
   const cancel = () => {
-    // Render first: a disabled button cannot take focus.
-    flushSync(() => {
-      setJob(null);
-      setBusy(false);
-    });
+    setJob(null);
+    setBusy(false);
     generateButton.current?.focus();
     dispatch(
       addNotification({ type: 'info', message: 'Generation cancelled' }),
@@ -202,7 +199,9 @@ export default function SingleModelWorkflow() {
           ref={generateButton}
           type="button"
           className="mti-button mti-button--primary"
-          disabled={!session || busy || previewStatus !== 'ready'}
+          disabled={!session || previewStatus !== 'ready'}
+          // Not `disabled`: that drops the focus. `start` ignores repeats.
+          aria-disabled={busy || undefined}
           aria-describedby={
             file && previewStatus !== 'ready'
               ? 'preview-generation-help'
