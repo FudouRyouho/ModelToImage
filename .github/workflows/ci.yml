@@ -20,9 +20,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      # TODO(#49): temporary ceiling for the two existing
-      # react-hooks/exhaustive-deps warnings. It may only go down, to 0.
-      - run: npm run lint -- --max-warnings 2
+      - run: npm run lint -- --max-warnings 0
       - run: npm run format:check
       - run: npm test
       - run: npm run test:spa

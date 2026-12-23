@@ -89,7 +89,7 @@ npm run test:docker
 
 `test:spa` compila el paquete de producción y comprueba los archivos generados, incluido el archivo de trabajo que utiliza el codificador de GIF. `test:docker` requiere Docker y curl; verifica la página, el endpoint de salud y los recursos estáticos del contenedor. `format:check` valida el formato; ejecutá `npm run format` para aplicarlo. Estas pruebas automatizadas no reemplazan una ejecución en un navegador con WebGL usando tu propio paquete de modelos.
 
-La integración continua (`.github/workflows/ci.yml`) ejecuta estas verificaciones, salvo `test:docker`, en cada pull request y en cada push a `master`, con Node 22. El lint tolera de forma temporal 2 advertencias de `react-hooks/exhaustive-deps`: ese tope solo puede bajar y el objetivo es llegar a 0.
+La integración continua (`.github/workflows/ci.yml`) ejecuta estas verificaciones, salvo `test:docker`, en cada pull request y en cada push a `master`, con Node 22. El lint falla ante cualquier advertencia.
 
 ## Recursos de referencia
 
