@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { AlertCircle, CheckCircle, CircleX, Info, X } from 'lucide-react';
 import type { NotificationType } from '~/store/NotificationsSlice';
 import { Button } from '@headlessui/react';
@@ -38,20 +38,27 @@ const NotificationPush: React.FC<IProps> = ({
   const [isVisible, setIsVisible] = useState(true);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
-  const startTimer = () => {
+  // The container passes a new onClose on every render. Reading it through a ref
+  // keeps startTimer stable, so other notifications do not restart this timer.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  const startTimer = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
       setIsVisible(false);
-      setTimeout(onClose, 300);
+      setTimeout(() => onCloseRef.current(), 300);
     }, duration);
-  };
+  }, [duration]);
 
   useEffect(() => {
     startTimer();
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [duration]);
+  }, [startTimer]);
 
   const handleMouseEnter = () => {
     if (timerRef.current) clearTimeout(timerRef.current);
