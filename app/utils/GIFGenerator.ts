@@ -30,7 +30,11 @@ export class IMGGenerator {
   }
 
   /** Workers are terminated once this settles: finished, failed or aborted. */
-  async createGIF(frames: string[], signal?: AbortSignal): Promise<Blob> {
+  async createGIF(
+    frames: string[],
+    signal?: AbortSignal,
+    onProgress?: (ratio: number) => void,
+  ): Promise<Blob> {
     signal?.throwIfAborted();
     let onAbort: (() => void) | undefined;
     const encoded = new Promise<Blob>((resolve, reject) => {
@@ -47,6 +51,8 @@ export class IMGGenerator {
         }
         resolve(blob);
       });
+
+      if (onProgress) this.img.on('progress', onProgress);
 
       this.img.on('error', (error: unknown) => {
         console.error('Error during GIF creation:', error);

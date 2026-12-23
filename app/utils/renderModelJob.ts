@@ -2,10 +2,8 @@ import type { LoadingManager } from 'three';
 import type { customConfig } from '~/config/customConfig';
 import type { ModelInfo } from '../types/models';
 import { IMGGenerator } from './GIFGenerator';
+import type { GenerationProgress } from './generationProgress';
 import type { CameraViewSnapshot, SceneManager } from './SceneManager';
-
-export type RenderModelJobStage =
-  'generating' | 'loading' | 'rendering' | 'saving';
 
 export interface RenderModelJobResult {
   model: ModelInfo;
@@ -14,7 +12,7 @@ export interface RenderModelJobResult {
 }
 
 export interface RenderModelJobOptions {
-  onProgress?: (stage: RenderModelJobStage) => void;
+  onProgress?: (progress: GenerationProgress) => void;
   view?: CameraViewSnapshot | null;
   /** Creates a fresh isolated manager; caller keeps package URLs alive until job settles. */
   createLoadingManager?: (this: void) => LoadingManager;
@@ -40,22 +38,25 @@ export async function renderModelJob(
   if (signal?.aborted) return null;
 
   try {
-    onProgress?.('loading');
+    onProgress?.({ phase: 'loading' });
     await sceneManager.loadModel(model, createLoadingManager);
     signal?.throwIfAborted();
     if (view) sceneManager.applyView(view);
 
-    onProgress?.('rendering');
-    const frames = await sceneManager.captureFrames(signal);
+    const frames = await sceneManager.captureFrames(signal, (done, total) =>
+      onProgress?.({ phase: 'rendering', done, total }),
+    );
 
-    onProgress?.('generating');
+    onProgress?.({ phase: 'encoding', ratio: 0 });
     const gifGenerator = new IMGGenerator(config);
-    const gifBlob = await gifGenerator.createGIF(frames, signal);
+    const gifBlob = await gifGenerator.createGIF(frames, signal, (ratio) =>
+      onProgress?.({ phase: 'encoding', ratio }),
+    );
     const pngBlob = await gifGenerator.createPNG(frames[0]!);
 
     signal?.throwIfAborted();
 
-    onProgress?.('saving');
+    onProgress?.({ phase: 'saving' });
     const gifUrl = URL.createObjectURL(gifBlob);
     const pngUrl = URL.createObjectURL(pngBlob);
 

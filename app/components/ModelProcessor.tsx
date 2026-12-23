@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { customConfig } from '~/config/customConfig';
+import type { GenerationProgress } from '~/utils/generationProgress';
 import type { PreviewSession } from '~/utils/previewSession';
 import { SceneManager, type CameraViewSnapshot } from '~/utils/SceneManager';
 import {
@@ -11,7 +12,7 @@ interface ModelProcessorProps {
   session: PreviewSession;
   config: customConfig;
   view: CameraViewSnapshot | null;
-  onProgress: (stage: string) => void;
+  onProgress: (progress: GenerationProgress) => void;
   onSettled: (result: RenderModelJobResult | null, error?: string) => void;
 }
 
@@ -45,8 +46,8 @@ export function ModelProcessor({
           createLoadingManager: session.imported.createLoadingManager,
           view,
           signal,
-          onProgress: (stage) => {
-            if (!signal.aborted && session.isActive()) onProgress(stage);
+          onProgress: (progress) => {
+            if (!signal.aborted && session.isActive()) onProgress(progress);
           },
         });
         if (signal.aborted || !session.isActive()) releaseResult();

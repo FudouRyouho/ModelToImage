@@ -13,6 +13,10 @@ import {
 } from '~/utils/previewSession';
 import type { RenderModelJobResult } from '~/utils/renderModelJob';
 import {
+  describeProgress,
+  type GenerationProgress,
+} from '~/utils/generationProgress';
+import {
   RENDER_RENDERER_MESSAGE,
   RendererCreationError,
   type CameraViewSnapshot,
@@ -32,7 +36,9 @@ export default function SingleModelWorkflow() {
   const [previewStatus, setPreviewStatus] = useState<PreviewStatus>('empty');
   const selection = useRef(0);
   const [busy, setBusy] = useState(false);
-  const [stage, setStage] = useState('');
+  const [progress, setProgress] = useState<GenerationProgress>({
+    phase: 'loading',
+  });
   const [errors, updateErrors] = useReducer(updateWorkflowErrors, {
     preview: null,
     render: null,
@@ -84,7 +90,6 @@ export default function SingleModelWorkflow() {
       setBusy(false);
       setResult(next);
       updateErrors({ type: 'render-error', message: failure ?? null });
-      setStage(failure ? 'error' : 'complete');
       dispatch(
         addNotification({
           type: failure ? 'error' : 'success',
@@ -94,7 +99,10 @@ export default function SingleModelWorkflow() {
     },
     [dispatch],
   );
-  const onProgress = useCallback((next: string) => setStage(next), []);
+  const onProgress = useCallback(
+    (next: GenerationProgress) => setProgress(next),
+    [],
+  );
   const onPreviewError = useCallback((cause: unknown) => {
     setRendererFailed(
       cause instanceof RendererCreationError && cause.target === 'preview',
@@ -118,7 +126,6 @@ export default function SingleModelWorkflow() {
   const cancel = () => {
     setJob(null);
     setBusy(false);
-    setStage('');
     dispatch(
       addNotification({ type: 'info', message: 'Generation cancelled' }),
     );
@@ -155,7 +162,7 @@ export default function SingleModelWorkflow() {
     setResult(null);
     setMode('model');
     updateErrors({ type: 'render-error', message: null });
-    setStage('loading');
+    setProgress({ phase: 'loading' });
     setBusy(true);
     const jobConfig = structuredClone(config);
     setJob((previous) => ({
@@ -166,6 +173,7 @@ export default function SingleModelWorkflow() {
     }));
   };
   const name = result?.model.name.replace(/\.obj$/i, '') ?? 'model';
+  const generation = describeProgress(progress);
   return (
     <main className="mti-app">
       <header className="mti-topbar">
@@ -293,7 +301,6 @@ export default function SingleModelWorkflow() {
                   setMode('model');
                   updateErrors({ type: 'reset' });
                   setRendererFailed(false);
-                  setStage('');
                   event.target.value = '';
                 }}
               />
@@ -426,10 +433,20 @@ export default function SingleModelWorkflow() {
             )}
             {busy && (
               <div className="mti-stage-status">
-                <p className="mti-status" role="status">
+                <div className="mti-status">
                   <span className="mti-status__spinner" aria-hidden="true" />
-                  Status: {stage}
-                </p>
+                  <span className="sr-only" role="status">
+                    {generation.name}
+                  </span>
+                  <span aria-hidden="true">{generation.label}</span>
+                  <progress
+                    className="mti-progress"
+                    aria-label="Generation progress"
+                    aria-valuetext={generation.label}
+                    max={100}
+                    value={generation.percent}
+                  />
+                </div>
                 <button type="button" className="mti-button" onClick={cancel}>
                   Cancel
                 </button>

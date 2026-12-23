@@ -737,3 +737,21 @@ void test('captureFrames stops between frames once the signal aborts', async () 
   });
   assert.equal(rendered, 3);
 });
+
+void test('captureFrames reports each captured frame', async () => {
+  const seen: string[] = [];
+  const manager = scene();
+  Object.assign(manager, {
+    currentObject: new THREE.Group(),
+    rendererReleased: false,
+    config: {
+      ...defaultConfig,
+      animation: { ...defaultConfig.animation, totalFrames: 3 },
+    },
+    renderer: { render() {}, domElement: { toDataURL: () => 'frame' } },
+  });
+  await manager.captureFrames(undefined, (done, total) =>
+    seen.push(`${done}/${total}`),
+  );
+  assert.deepEqual(seen, ['1/3', '2/3', '3/3']);
+});
