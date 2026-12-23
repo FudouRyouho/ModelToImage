@@ -35,6 +35,7 @@ export default function SingleModelWorkflow() {
   const [session, setSession] = useState<PreviewSession | null>(null);
   const [previewStatus, setPreviewStatus] = useState<PreviewStatus>('empty');
   const selection = useRef(0);
+  const generateButton = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<GenerationProgress>({
     phase: 'loading',
@@ -124,8 +125,12 @@ export default function SingleModelWorkflow() {
 
   // Unmounting ModelProcessor aborts its job and releases what it holds.
   const cancel = () => {
-    setJob(null);
-    setBusy(false);
+    // Render first: a disabled button cannot take focus.
+    flushSync(() => {
+      setJob(null);
+      setBusy(false);
+    });
+    generateButton.current?.focus();
     dispatch(
       addNotification({ type: 'info', message: 'Generation cancelled' }),
     );
@@ -194,6 +199,7 @@ export default function SingleModelWorkflow() {
           Choose ZIP
         </button>
         <button
+          ref={generateButton}
           type="button"
           className="mti-button mti-button--primary"
           disabled={!session || busy || previewStatus !== 'ready'}
