@@ -755,3 +755,15 @@ void test('captureFrames reports each captured frame', async () => {
   );
   assert.deepEqual(seen, ['1/3', '2/3', '3/3']);
 });
+
+void test('loading an OBJ without geometry fails with a readable message', async () => {
+  const objPath = URL.createObjectURL(new Blob(['# empty']));
+  try {
+    await assert.rejects(
+      scene().loadModel({ ...config, objPath }),
+      /no geometry/,
+    );
+  } finally {
+    URL.revokeObjectURL(objPath);
+  }
+});

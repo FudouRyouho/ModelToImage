@@ -101,10 +101,14 @@ export async function importObjZip(
       if (
         !path ||
         hasForbiddenCharacters(path) ||
-        entry.rawFilename.some((byte) => byte < 32 || byte === 127) ||
-        path !== path.normalize('NFC')
+        entry.rawFilename.some((byte) => byte < 32 || byte === 127)
       )
         fail('UNSAFE_PATH', `Unsafe entry: ${entry.filename}`);
+      if (path !== path.normalize('NFC'))
+        fail(
+          'UNSAFE_PATH',
+          `Unsupported accent encoding (common in ZIPs made on macOS), use unaccented names: ${path.normalize('NFC')}`,
+        );
       const key = path.toLowerCase();
       if (paths.has(key)) fail('PATH_COLLISION', `Colliding entry: ${path}`);
       paths.set(key, entry.directory);
@@ -365,6 +369,12 @@ export async function importObjZip(
     }
     const createLoadingManager = () => {
       const manager = new LoadingManager();
+      // Loaders report the object URL; name the file of the package instead.
+      const itemError = manager.itemError.bind(manager);
+      manager.itemError = (url) => {
+        const file = [...urls].find(([, objectUrl]) => objectUrl === url);
+        itemError(file?.[0] ?? url);
+      };
       manager.addHandler(/\.tga$/i, new TGALoader(manager));
       manager.setURLModifier((url) => {
         if (disposed) fail('DISPOSED', 'Imported package has been disposed');
