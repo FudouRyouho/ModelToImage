@@ -351,6 +351,10 @@ export class SceneManager {
         await ready;
       }
       if (resourceError) throw resourceError;
+      // OBJLoader accepts a file with nothing to draw and the preview stays blank.
+      if (new THREE.Box3().setFromObject(object).isEmpty()) {
+        throw new Error('The OBJ has no geometry to render');
+      }
       this.prepareModel(object);
       const { root, holder, radius } = buildModelRig(object, this.config.model);
       this.modelHolder = holder;
