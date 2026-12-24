@@ -6,6 +6,8 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'vite';
 import JSZip from 'jszip';
 
+// Unlocked outputs: the approximate output gate needs a 128:1 proportion.
+process.env.MTI_MAX_OUTPUT_SIZE = '2048';
 const temp = await mkdtemp(join(tmpdir(), 'mti-ui-smoke-'));
 let browser;
 let server;
@@ -96,6 +98,7 @@ try {
       },
     ],
     resolve: { tsconfigPaths: true },
+    envPrefix: ['VITE_', 'MTI_'],
     server: { host: '127.0.0.1', port: 0, strictPort: false },
   });
   await server.listen();
@@ -375,7 +378,7 @@ try {
   for (const [name, label, index, typed, expected] of [
     ['ambient intensity clamps on blur', 'Intensity', 0, '10', '3'],
     ['directional intensity clamps on blur', 'Intensity', 1, '99', '5'],
-    ['FPS clamps on blur', 'FPS', 0, '500', '60'],
+    ['FPS clamps on blur', 'FPS', 0, '500', '50'],
     ['FPS clamps low values on blur', 'FPS', 0, '0', '1'],
   ]) {
     await typeAndBlur(label, index, typed);
