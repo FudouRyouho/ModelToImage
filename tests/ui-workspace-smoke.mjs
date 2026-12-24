@@ -3,11 +3,36 @@ import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { createServer } from 'vite';
 import JSZip from 'jszip';
 
+// CHROMIUM_PATH wins; otherwise the usual install paths are tried.
+function findChromium() {
+  const override = process.env.CHROMIUM_PATH;
+  const candidates = override
+    ? [override]
+    : [
+        '/usr/bin/chromium',
+        '/usr/bin/chromium-browser',
+        '/usr/bin/google-chrome',
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        'C:/Program Files/Google/Chrome/Application/chrome.exe',
+        'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+      ];
+  const found = candidates.find((path) => existsSync(path));
+  if (!found) {
+    console.error(
+      `Chromium not found. Tried: ${candidates.join(', ')}. Set CHROMIUM_PATH to a Chromium or Chrome executable.`,
+    );
+    process.exit(1);
+  }
+  return found;
+}
+
 // Unlocked outputs: the approximate output gate needs a 128:1 proportion.
 process.env.MTI_MAX_OUTPUT_SIZE = '2048';
+const chromium = findChromium();
 const temp = await mkdtemp(join(tmpdir(), 'mti-ui-smoke-'));
 let browser;
 let server;
@@ -104,7 +129,7 @@ try {
   await server.listen();
   const address = server.httpServer.address();
   browser = spawn(
-    '/usr/bin/chromium',
+    chromium,
     [
       '--headless',
       '--no-sandbox',

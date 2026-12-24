@@ -15,7 +15,8 @@
     "test:unit": "node --import=tsx --test app/utils/*.test.ts app/store/*.test.ts",
     "test:components": "vitest run",
     "test:spa": "npm run build && node --test tests/spaBuild.test.mjs",
-    "test:docker": "bash tests/docker-smoke.sh"
+    "test:docker": "bash tests/docker-smoke.sh",
+    "test:ui": "node tests/ui-workspace-smoke.mjs"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.10",
