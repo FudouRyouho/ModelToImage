@@ -1,6 +1,6 @@
 import { Color } from 'three';
 import GIF from 'gif.js';
-import Worker from 'gif.js/dist/gif.worker.js?url';
+import workerUrl from 'gif.js/dist/gif.worker.js?url';
 import type { customConfig } from '~/config/customConfig';
 import { normalizeErrorReason } from '~/utils/normalizeErrorReason';
 import { addGifFrames } from '~/utils/gifFrames';
@@ -8,6 +8,8 @@ import { releaseGifWorkers, type GifWorkerOwner } from '~/utils/gifWorkers';
 
 type GIFEncoder = GifWorkerOwner &
   InstanceType<typeof GIF> & {
+    activeWorkers?: Worker[];
+    freeWorkers?: Worker[];
     on(
       event: 'error',
       listener: (error: unknown) => void,
@@ -25,7 +27,7 @@ export class IMGGenerator {
       quality: config.output.quality,
       width: config.output.width,
       height: config.output.height,
-      workerScript: Worker,
+      workerScript: workerUrl,
     }) as GIFEncoder;
   }
 
@@ -94,6 +96,12 @@ export class IMGGenerator {
             console.log('All frames added, starting render...');
           }
           this.img.render();
+          // gif.js only listens for messages: without this, a worker that
+          // fails leaves the job waiting forever.
+          const { activeWorkers = [], freeWorkers = [] } = this.img;
+          for (const worker of [...activeWorkers, ...freeWorkers]) {
+            worker.onerror = () => reject(new Error('GIF encoding failed'));
+          }
         })
         .catch(reject);
     });
