@@ -8,6 +8,15 @@ export interface NumericRange {
   integer: boolean;
 }
 
+// Memory grows with pixels x frames. 1024 px was measured as safe; a build may
+// unlock more with MTI_MAX_OUTPUT_SIZE, up to a ceiling that was not measured.
+export const resolveMaxOutputSize = (raw: unknown): number => {
+  const value = Number(raw);
+  // Number() turns blank text into 0, which must not clamp to 512.
+  if (!value || !Number.isSafeInteger(value)) return 1024;
+  return Math.min(2048, Math.max(512, value));
+};
+
 export const CONFIG_RANGES = {
   fov: { min: 20, max: 120, step: 1, integer: false },
   ambientIntensity: { min: 0, max: 3, step: 0.05, integer: false },
@@ -19,8 +28,15 @@ export const CONFIG_RANGES = {
   // Model Position per axis, in world units (reference model = 1 unit).
   modelPosition: { min: -10, max: 10, step: 0.1, integer: false },
   totalFrames: { min: 2, max: 360, step: 1, integer: true },
-  fps: { min: 1, max: 60, step: 1, integer: false },
-  outputSize: { min: 16, max: 2048, step: 1, integer: true },
+  // GIF delays are whole centiseconds: 50 is the fastest exact rate.
+  fps: { min: 1, max: 50, step: 1, integer: false },
+  outputSize: {
+    min: 16,
+    // `env` is undefined under node:test.
+    max: resolveMaxOutputSize(import.meta.env?.MTI_MAX_OUTPUT_SIZE),
+    step: 1,
+    integer: true,
+  },
   // Stored as the gif.js sampling interval: lower is better quality.
   gifQuality: { min: 1, max: 30, step: 1, integer: true },
 } as const satisfies Record<string, NumericRange>;

@@ -29,6 +29,8 @@ Abrí [http://localhost:8080](http://localhost:8080). Para usar otro puerto, def
 docker compose down
 ```
 
+El ancho y el alto de salida (PNG y GIF) llegan hasta 1024 px, y la animación hasta 360 fotogramas y 50 FPS. Para permitir salidas más grandes, definí `MTI_MAX_OUTPUT_SIZE` (entre 512 y 2048) en el entorno o en un archivo `.env` y reconstruí la imagen con `docker compose up --build -d`. El valor queda fijado al compilar. Por encima de 1024 px el consumo de memoria del navegador crece mucho y no está medido.
+
 La imagen compila la aplicación de una sola página (SPA) con Node y sirve los archivos estáticos con Nginx. `/healthz` es el endpoint de salud del contenedor; los modelos no se envían al contenedor para procesarlos.
 
 ### Desarrollo local

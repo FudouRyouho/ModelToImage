@@ -4,6 +4,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+# Optional: unlocks outputs above 1024 px (see README).
+ARG MTI_MAX_OUTPUT_SIZE
+ENV MTI_MAX_OUTPUT_SIZE=$MTI_MAX_OUTPUT_SIZE
 RUN npm run test && npm run test:spa
 
 FROM nginx:stable-alpine AS runtime

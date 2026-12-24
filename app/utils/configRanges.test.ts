@@ -8,6 +8,7 @@ import {
   gifQualityFromUi,
   gifQualityToUi,
   parseNumberInput,
+  resolveMaxOutputSize,
   resolveProjectionAspect,
 } from '../config/configRanges';
 
@@ -54,8 +55,8 @@ void test('S5 ranges are defined once with exact values', () => {
     [0, 5, 0.1],
   );
   assert.deepEqual([r.totalFrames.min, r.totalFrames.max], [2, 360]);
-  assert.deepEqual([r.fps.min, r.fps.max], [1, 60]);
-  assert.deepEqual([r.outputSize.min, r.outputSize.max], [16, 2048]);
+  assert.deepEqual([r.fps.min, r.fps.max], [1, 50]);
+  assert.deepEqual([r.outputSize.min, r.outputSize.max], [16, 1024]);
   assert.deepEqual([r.gifQuality.min, r.gifQuality.max], [1, 30]);
 });
 
@@ -96,7 +97,7 @@ void test('reducers clamp to S5 ranges and ignore non-finite values', async () =
   assert.equal(at(s, 'animation.totalFrames'), 360);
   assert.equal(at(s, 'animation.fps'), 1);
   s = mod.default(s, mod.updateOutput({ width: 5000, height: 3, quality: 99 }));
-  assert.equal(at(s, 'output.width'), 2048);
+  assert.equal(at(s, 'output.width'), 1024);
   assert.equal(at(s, 'output.height'), 16);
   assert.equal(at(s, 'output.quality'), 30);
 });
@@ -105,7 +106,8 @@ void test('stored out-of-range numbers are clamped on load without rewriting sto
   const saved = clone(defaultConfig) as unknown as Obj;
   put(saved, 'camera.fov', 179);
   put(saved, 'output.quality', 80);
-  put(saved, 'output.width', 4096);
+  put(saved, 'output.width', 2048);
+  put(saved, 'animation.fps', 60);
   put(saved, 'animation.totalFrames', 1);
   put(saved, 'lighting.ambient.intensity', 9);
   const raw = JSON.stringify(saved);
@@ -113,8 +115,9 @@ void test('stored out-of-range numbers are clamped on load without rewriting sto
   const s = mod.default(undefined, { type: 'init' });
   assert.equal(at(s, 'camera.fov'), 120);
   assert.equal(at(s, 'output.quality'), 30);
-  assert.equal(at(s, 'output.width'), 2048);
+  assert.equal(at(s, 'output.width'), 1024);
   assert.equal(at(s, 'animation.totalFrames'), 2);
+  assert.equal(at(s, 'animation.fps'), 50);
   assert.equal(at(s, 'lighting.ambient.intensity'), 3);
   assert.equal(store.get('appConfig'), raw);
 });
@@ -193,11 +196,22 @@ void test('generation guard helper rejects out-of-range values with a message', 
   bad2.output.width = 8;
   assert.equal(
     findRangeError(bad2),
-    'Output width must be a whole number between 16 and 2048.',
+    'Output width must be a whole number between 16 and 1024.',
   );
   const bad3 = clone(base);
   bad3.camera.fov = 130;
   assert.equal(findRangeError(bad3), 'Camera FOV must be between 20 and 120.');
+});
+
+void test('the output size limit defaults to 1024 and unlocks up to 2048', () => {
+  for (const unset of [undefined, '', '  ', 'big', '1500.5']) {
+    assert.equal(resolveMaxOutputSize(unset), 1024, String(unset));
+  }
+  assert.equal(resolveMaxOutputSize('2048'), 2048);
+  assert.equal(resolveMaxOutputSize('1536'), 1536);
+  assert.equal(resolveMaxOutputSize('8192'), 2048);
+  // Never below the 512 default output.
+  assert.equal(resolveMaxOutputSize('256'), 512);
 });
 
 void test('aspect range is 0.25-4 step 0.05 and non-integer', () => {

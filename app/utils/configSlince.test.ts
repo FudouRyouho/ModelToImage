@@ -141,7 +141,7 @@ void test('updateConfig never persists out-of-range numbers', async () => {
   );
   const written = JSON.parse(store.get('appConfig')!) as typeof defaultConfig;
   assert.equal(written.camera.fov, 120);
-  assert.equal(written.output.width, 2048);
+  assert.equal(written.output.width, 1024);
   assert.equal(written.output.quality, 30);
   assert.equal(written.version, defaultConfig.version);
 });
