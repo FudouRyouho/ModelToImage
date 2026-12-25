@@ -384,15 +384,20 @@ export class SceneManager {
     root.rotation[axis] = angle;
   }
 
+  /**
+   * Renders the turntable, handing each frame to `sink` while the canvas holds
+   * it, and returns the first one as a PNG data URL.
+   */
   async captureFrames(
+    sink: (canvas: HTMLCanvasElement) => Promise<void>,
     signal?: AbortSignal,
     onFrame?: (done: number, total: number) => void,
-  ): Promise<string[]> {
+  ): Promise<string> {
     if (!this.currentObject || this.isDisposed || this.rendererReleased) {
       throw new Error('No model loaded or SceneManager has been disposed');
     }
 
-    const frames: string[] = [];
+    let firstFrame = '';
     const { totalFrames, rotationAxis } = this.config.animation;
 
     for (let i = 0; i < totalFrames; i++) {
@@ -412,14 +417,17 @@ export class SceneManager {
       }
 
       this.renderer.render(this.scene, this.camera);
-      const frame = this.renderer.domElement.toDataURL('image/png');
-      frames.push(frame);
-      onFrame?.(frames.length, totalFrames);
+      // Both read the canvas before yielding, while it still holds this frame.
+      if (i === 0) {
+        firstFrame = this.renderer.domElement.toDataURL('image/png');
+      }
+      await sink(this.renderer.domElement);
+      onFrame?.(i + 1, totalFrames);
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
     signal?.throwIfAborted();
 
-    return frames;
+    return firstFrame;
   }
 
   async captureFrame(): Promise<string> {

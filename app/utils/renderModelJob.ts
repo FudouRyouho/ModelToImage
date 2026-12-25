@@ -1,7 +1,7 @@
 import type { LoadingManager } from 'three';
 import type { customConfig } from '~/config/customConfig';
 import type { ModelInfo } from '../types/models';
-import { IMGGenerator } from './GIFGenerator';
+import { createGifEncoder, createPNG } from './GIFGenerator';
 import type { GenerationProgress } from './generationProgress';
 import type { CameraViewSnapshot, SceneManager } from './SceneManager';
 
@@ -37,22 +37,25 @@ export async function renderModelJob(
 ): Promise<RenderModelJobResult | null> {
   if (signal?.aborted) return null;
 
+  let encoder: ReturnType<typeof createGifEncoder> | undefined;
   try {
     onProgress?.({ phase: 'loading' });
     await sceneManager.loadModel(model, createLoadingManager);
     signal?.throwIfAborted();
     if (view) sceneManager.applyView(view);
 
-    const frames = await sceneManager.captureFrames(signal, (done, total) =>
-      onProgress?.({ phase: 'rendering', done, total }),
+    const gif = createGifEncoder(config, signal);
+    encoder = gif;
+    const firstFrame = await sceneManager.captureFrames(
+      (canvas) => gif.add(canvas),
+      signal,
+      (done, total) => onProgress?.({ phase: 'rendering', done, total }),
     );
 
-    onProgress?.({ phase: 'encoding', ratio: 0 });
-    const gifGenerator = new IMGGenerator(config);
-    const gifBlob = await gifGenerator.createGIF(frames, signal, (ratio) =>
+    const gifBlob = await gif.finish((ratio) =>
       onProgress?.({ phase: 'encoding', ratio }),
     );
-    const pngBlob = await gifGenerator.createPNG(frames[0]!);
+    const pngBlob = await createPNG(firstFrame);
 
     signal?.throwIfAborted();
 
@@ -65,5 +68,7 @@ export async function renderModelJob(
     if (signal?.aborted) return null;
     console.error(`Error processing model ${model.name}:`, error);
     throw error;
+  } finally {
+    encoder?.dispose();
   }
 }
