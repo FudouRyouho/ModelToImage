@@ -16,7 +16,8 @@
     "test:components": "vitest run",
     "test:spa": "npm run build && node --test tests/spaBuild.test.mjs",
     "test:docker": "bash tests/docker-smoke.sh",
-    "test:ui": "node tests/ui-workspace-smoke.mjs"
+    "test:ui": "node tests/ui-workspace-smoke.mjs",
+    "bench": "npm run build && node tests/bench.mjs"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.10",

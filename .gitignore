@@ -14,3 +14,6 @@ design/
 /.atl/
 /.codegraph/
 /.claude/
+
+# Local benchmark output
+/bench-results.json

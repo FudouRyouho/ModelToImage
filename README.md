@@ -94,6 +94,27 @@ npm run test:docker
 
 La integración continua (`.github/workflows/ci.yml`) ejecuta estas verificaciones, salvo `test:docker`, en cada pull request y en cada push a `master`, con Node 22. El lint falla ante cualquier advertencia.
 
+## Benchmark
+
+```sh
+npm run bench
+npm run bench -- 512x90 1024x360
+```
+
+Compila el paquete de producción y genera el PNG y el GIF en un Chromium sin interfaz, un perfil detrás de otro (`TAMAÑOxFOTOGRAMAS`; por defecto `512x90`, `1024x180` y `1024x360`), cada uno en un navegador nuevo. Después repite varios trabajos de `1024x180` en una misma pestaña. Usa un modelo texturizado que genera el propio script; `BENCH_ZIP` mide tu paquete, `BENCH_REPEAT` cambia la cantidad de repeticiones (por defecto 5; `0` las omite) y `CHROMIUM_PATH` elige el navegador. No forma parte de la integración continua.
+
+Los resultados se imprimen y se guardan en `bench-results.json`, que se reemplaza en cada corrida:
+
+| Columna      | Significado                                                                    |
+| ------------ | ------------------------------------------------------------------------------ |
+| `seconds`    | Desde «Generate» hasta que el GIF está disponible                              |
+| `idleMiB`    | Memoria del navegador con el modelo cargado, antes de generar                  |
+| `peakMiB`    | Máximo muestreado durante el trabajo                                           |
+| `gifMiB`     | Tamaño del GIF                                                                 |
+| `settledMiB` | Memoria después de cada trabajo repetido, tras forzar la recolección de basura |
+
+La memoria suma todos los procesos del navegador: privada en Windows y Linux, residente en macOS. El pico se muestrea, así que puede perder máximos muy breves. Para detectar una fuga, mirá `settledMiB`: es normal que suba después del primer trabajo y se estabilice; una subida sostenida en cada repetición indica una fuga. Compará solo corridas de la misma máquina, navegador y modelo: los valores cambian entre equipos, por eso el script no falla por tiempo ni por memoria.
+
 ## Recursos de referencia
 
 Los modelos de `public/assets` son muestras de referencia; no se cargan como catálogo. Se incluyen en el contexto de Docker cuando están presentes.
