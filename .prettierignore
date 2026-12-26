@@ -5,3 +5,4 @@ coverage/
 public/assets/
 odd/
 package-lock.json
+bench-results.json
