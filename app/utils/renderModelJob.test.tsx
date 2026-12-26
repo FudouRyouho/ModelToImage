@@ -6,19 +6,26 @@ import { renderModelJob } from './renderModelJob';
 import type { CameraViewSnapshot, SceneManager } from './SceneManager';
 
 const encoder = vi.hoisted(() => ({
-  createGIF: vi.fn<() => Promise<Blob>>(),
+  finish: vi.fn<(onProgress: (ratio: number) => void) => Promise<Blob>>(),
+  dispose: vi.fn(),
   createPNG: vi.fn<(frame: string) => Promise<Blob>>(),
 }));
 
 vi.mock('./GIFGenerator', () => ({
-  IMGGenerator: class {
-    createGIF = encoder.createGIF;
-    createPNG = encoder.createPNG;
-  },
+  createGifEncoder: () => ({
+    add: () => Promise.resolve(),
+    finish: encoder.finish,
+    dispose: encoder.dispose,
+  }),
+  createPNG: encoder.createPNG,
 }));
 
 beforeEach(() => {
-  encoder.createGIF.mockReset().mockResolvedValue(new Blob());
+  encoder.finish.mockReset().mockImplementation((onProgress) => {
+    onProgress(1);
+    return Promise.resolve(new Blob());
+  });
+  encoder.dispose.mockReset();
   encoder.createPNG.mockReset().mockResolvedValue(new Blob());
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -38,7 +45,7 @@ function scene() {
     }),
     captureFrames: vi.fn(() => {
       calls.push('capture');
-      return Promise.resolve(['first', 'second']);
+      return Promise.resolve('first');
     }),
     dispose: vi.fn(),
   };
@@ -69,6 +76,7 @@ void test('loads, applies the view, captures and saves, in that order', async ()
     gifUrl: 'blob:fake-1',
     pngUrl: 'blob:fake-2',
   });
+  expect(encoder.dispose).toHaveBeenCalledTimes(1);
   // The caller owns the scene.
   expect(fake.dispose).not.toHaveBeenCalled();
 });
@@ -112,7 +120,7 @@ void test.each(['load', 'capture', 'GIF', 'PNG'])(
     const failing = {
       load: fake.loadModel,
       capture: fake.captureFrames,
-      GIF: encoder.createGIF,
+      GIF: encoder.finish,
       PNG: encoder.createPNG,
     }[step]!;
     failing.mockRejectedValue(failure);

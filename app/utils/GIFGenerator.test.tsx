@@ -1,131 +1,163 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { defaultConfig } from '~/config/customConfig';
-import { IMGGenerator } from './GIFGenerator';
+import { createGifEncoder } from './GIFGenerator';
 
-type Listener = (value?: unknown) => void;
+interface Task {
+  index: number;
+  last: boolean;
+  delay: number;
+  quality: number;
+  width: number;
+  height: number;
+}
 
-const gif = vi.hoisted(() => ({
-  instances: [] as InstanceType<typeof FakeGIF>[],
-}));
-
-/** Stands in for gif.js, which needs real workers and canvases. */
-const { FakeGIF } = vi.hoisted(() => {
-  const worker = () => ({
-    terminate: vi.fn(),
-    onerror: null as ((event: unknown) => void) | null,
-  });
-  class FakeGIF {
-    listeners: Record<string, Listener> = {};
-    frames: { width: number; height: number; delay: number }[] = [];
-    activeWorkers: ReturnType<typeof worker>[] = [];
-    freeWorkers: ReturnType<typeof worker>[] = [];
-    workers = [worker(), worker()];
-    options: { width: number; height: number };
-    constructor(options: { width: number; height: number }) {
-      this.options = options;
-      gif.instances.push(this);
-    }
-    on(event: string, listener: Listener) {
-      this.listeners[event] = listener;
-    }
-    addFrame(canvas: HTMLCanvasElement, { delay }: { delay: number }) {
-      this.frames.push({
-        width: canvas.width,
-        height: canvas.height,
-        delay,
-      });
-    }
-    // Like gif.js: one worker busy, one idle.
-    render() {
-      this.activeWorkers = [this.workers[0]!];
-      this.freeWorkers = [this.workers[1]!];
-    }
-    abort() {
-      for (const busy of this.activeWorkers.splice(0)) busy.terminate();
-    }
+/** Stands in for the gif.js worker: tests decide when and how it answers. */
+class FakeWorker {
+  static instances: FakeWorker[] = [];
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  onmessageerror: ((event: unknown) => void) | null = null;
+  tasks: Task[] = [];
+  terminate = vi.fn();
+  constructor() {
+    FakeWorker.instances.push(this);
   }
-  return { FakeGIF };
-});
-
-vi.mock('gif.js', () => ({ default: FakeGIF }));
+  postMessage(task: Task) {
+    this.tasks.push(task);
+  }
+  answer() {
+    const { index } = this.tasks.at(-1)!;
+    this.onmessage!({
+      data: {
+        index,
+        data: [Uint8Array.of(index + 1, 99)],
+        cursor: 1,
+        pageSize: 2,
+      },
+    });
+  }
+}
 
 beforeEach(() => {
-  gif.instances.length = 0;
-  vi.stubGlobal(
-    'Image',
-    class {
-      onload?: () => void;
-      onerror?: (error: unknown) => void;
-      set src(value: string) {
-        queueMicrotask(() =>
-          value === 'broken' ? this.onerror?.('bad') : this.onload?.(),
-        );
-      }
-    },
-  );
+  FakeWorker.instances = [];
+  vi.stubGlobal('Worker', FakeWorker);
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
     fillRect: vi.fn(),
     drawImage: vi.fn(),
+    getImageData: () => ({ data: new Uint8ClampedArray(4) }),
   } as unknown as CanvasRenderingContext2D);
 });
 
 const config = {
   ...defaultConfig,
-  animation: { ...defaultConfig.animation, fps: 20 },
-  output: { ...defaultConfig.output, width: 320, height: 200 },
+  animation: { ...defaultConfig.animation, totalFrames: 3, fps: 20 },
+  output: { ...defaultConfig.output, width: 320, height: 200, quality: 7 },
 };
 
-/** Starts an encode and waits until gif.js is rendering. */
-async function render(frames = ['a', 'b', 'c'], signal?: AbortSignal) {
-  const encoded = new IMGGenerator(config).createGIF(frames, signal);
-  const encoder = gif.instances[0]!;
-  await vi.waitFor(() => expect(encoder.activeWorkers).toHaveLength(1));
-  return { encoded, encoder };
+const frame = () => document.createElement('canvas');
+
+// jsdom's Blob has no arrayBuffer().
+const bytesOf = (blob: Blob) =>
+  new Promise<number[]>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      resolve([...new Uint8Array(reader.result as ArrayBuffer)]);
+    reader.readAsArrayBuffer(blob);
+  });
+
+function start(signal?: AbortSignal) {
+  const encoder = createGifEncoder(config, signal);
+  const [first, second] = FakeWorker.instances;
+  return { encoder, first: first!, second: second! };
 }
 
-function expectWorkersTerminated(encoder: (typeof gif.instances)[number]) {
-  for (const worker of encoder.workers) {
-    expect(worker.terminate).toHaveBeenCalledTimes(1);
+function expectWorkersTerminated() {
+  for (const worker of FakeWorker.instances) {
+    expect(worker.terminate).toHaveBeenCalled();
   }
 }
 
-void test('encodes every frame at the output size and frame delay', async () => {
-  const { encoded, encoder } = await render();
-  const blob = new Blob();
-  encoder.listeners.finished!(blob);
+void test('sends each frame with the output settings and joins them in order', async () => {
+  const { encoder, first, second } = start();
+  const ratios: number[] = [];
+  await encoder.add(frame());
+  await encoder.add(frame());
+  second.answer();
+  await encoder.add(frame());
+  const finished = encoder.finish((ratio) => ratios.push(ratio));
+  second.answer();
+  first.answer();
 
-  expect(await encoded).toBe(blob);
-  expect(encoder.options).toMatchObject({ width: 320, height: 200 });
-  expect(encoder.frames).toEqual(
-    Array(3).fill({ width: 320, height: 200, delay: 50 }),
-  );
-  expectWorkersTerminated(encoder);
+  expect(await bytesOf(await finished)).toEqual([1, 2, 3]);
+  expect((await finished).type).toBe('image/gif');
+  expect(first.tasks[0]).toMatchObject({
+    index: 0,
+    last: false,
+    delay: 50,
+    quality: 7,
+    width: 320,
+    height: 200,
+  });
+  expect(second.tasks[1]).toMatchObject({ index: 2, last: true });
+  expect(ratios.at(-1)).toBe(1);
 });
 
-void test('a failing worker rejects the encode and terminates the workers', async () => {
-  const { encoded, encoder } = await render();
-  const busy = encoder.workers[0]!;
-  expect(busy.onerror).not.toBeNull();
-  busy.onerror!(new Event('error'));
+void test('waits for a free worker instead of queueing frames', async () => {
+  const { encoder, first, second } = start();
+  await encoder.add(frame());
+  await encoder.add(frame());
+  let added = false;
+  const third = encoder.add(frame()).then(() => {
+    added = true;
+  });
+  await Promise.resolve();
+  expect(added).toBe(false);
+  expect(first.tasks.length + second.tasks.length).toBe(2);
 
-  await expect(encoded).rejects.toThrow('GIF encoding failed');
-  expectWorkersTerminated(encoder);
+  first.answer();
+  await third;
+  expect(first.tasks).toHaveLength(2);
 });
 
-void test('cancelling while encoding terminates the workers', async () => {
+void test('a failing worker rejects the pending frame and the finish', async () => {
+  const { encoder, first } = start();
+  await encoder.add(frame());
+  await encoder.add(frame());
+  const third = encoder.add(frame());
+  first.onerror!(new Event('error'));
+
+  await expect(third).rejects.toThrow('GIF encoding failed');
+  await expect(encoder.finish()).rejects.toThrow('GIF encoding failed');
+  encoder.dispose();
+  expectWorkersTerminated();
+});
+
+void test('an unreadable reply rejects instead of hanging', async () => {
+  const { encoder, first } = start();
+  await encoder.add(frame());
+  await encoder.add(frame());
+  const third = encoder.add(frame());
+  first.onmessageerror?.(new Event('messageerror'));
+
+  await expect(third).rejects.toThrow('GIF encoding failed');
+});
+
+void test('cancelling rejects the pending frame and terminates the workers', async () => {
   const controller = new AbortController();
-  const { encoded, encoder } = await render(['a'], controller.signal);
+  const { encoder } = start(controller.signal);
+  await encoder.add(frame());
+  await encoder.add(frame());
+  const third = encoder.add(frame());
   controller.abort();
 
-  await expect(encoded).rejects.toBe(controller.signal.reason);
-  expectWorkersTerminated(encoder);
+  await expect(third).rejects.toBe(controller.signal.reason);
+  expectWorkersTerminated();
 });
 
-void test('a frame that cannot be decoded rejects before rendering', async () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  const encoded = new IMGGenerator(config).createGIF(['a', 'broken']);
+void test('refuses to finish with frames missing', async () => {
+  const { encoder, first } = start();
+  await encoder.add(frame());
+  first.answer();
 
-  await expect(encoded).rejects.toThrow('Unable to process ZIP');
-  expect(gif.instances[0]!.frames).toEqual([]);
-  expect(gif.instances[0]!.activeWorkers).toEqual([]);
+  await expect(encoder.finish()).rejects.toThrow('Missing frames');
 });

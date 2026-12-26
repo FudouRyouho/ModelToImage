@@ -10,10 +10,12 @@ vi.mock('~/utils/SceneManager', async (importOriginal) => ({
   SceneManager: (await import('./testing/fakeScene')).FakeScene,
 }));
 vi.mock('~/utils/GIFGenerator', () => ({
-  IMGGenerator: class {
-    createGIF = () => Promise.resolve(new Blob());
-    createPNG = () => Promise.resolve(new Blob());
-  },
+  createGifEncoder: () => ({
+    add: () => Promise.resolve(),
+    finish: () => Promise.resolve(new Blob()),
+    dispose: () => {},
+  }),
+  createPNG: () => Promise.resolve(new Blob()),
 }));
 vi.mock('~/utils/objZipImport', async (importOriginal) => {
   const { fakePackage } = await import('./testing/fakeScene');
@@ -59,7 +61,7 @@ void test('Cancel releases the job and returns the focus to Generate', async () 
 
 void test('Generate keeps the focus while generating and after finishing', async () => {
   const capture = deferred();
-  FakeScene.capture = () => capture.promise.then(() => ['frame']);
+  FakeScene.capture = () => capture.promise.then(() => 'frame');
   const { container } = render(
     <Provider store={store}>
       <SingleModelWorkflow />

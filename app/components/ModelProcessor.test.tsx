@@ -12,7 +12,8 @@ import {
 import { urlMocks } from './testing/setup';
 
 const encoder = vi.hoisted(() => ({
-  createGIF: vi.fn<(frames: string[], signal?: AbortSignal) => Promise<Blob>>(),
+  finish: vi.fn<(signal?: AbortSignal) => Promise<Blob>>(),
+  dispose: vi.fn(),
 }));
 
 vi.mock('~/utils/SceneManager', async (importOriginal) => ({
@@ -20,14 +21,17 @@ vi.mock('~/utils/SceneManager', async (importOriginal) => ({
   SceneManager: (await import('./testing/fakeScene')).FakeScene,
 }));
 vi.mock('~/utils/GIFGenerator', () => ({
-  IMGGenerator: class {
-    createGIF = encoder.createGIF;
-    createPNG = () => Promise.resolve(new Blob());
-  },
+  createGifEncoder: (_config: unknown, signal?: AbortSignal) => ({
+    add: () => Promise.resolve(),
+    finish: () => encoder.finish(signal),
+    dispose: encoder.dispose,
+  }),
+  createPNG: () => Promise.resolve(new Blob()),
 }));
 
 beforeEach(() => {
-  encoder.createGIF.mockReset().mockResolvedValue(new Blob());
+  encoder.finish.mockReset().mockResolvedValue(new Blob());
+  encoder.dispose.mockReset();
 });
 
 async function startJob() {
@@ -66,7 +70,8 @@ void test('cancelling during capture releases the renderer and the package', asy
   await act(() => Promise.resolve(job.unmount()));
 
   expectNothingRetained(job);
-  expect(encoder.createGIF).not.toHaveBeenCalled();
+  expect(encoder.finish).not.toHaveBeenCalled();
+  expect(encoder.dispose).toHaveBeenCalledTimes(1);
 });
 
 void test('cancelling during the load releases everything once the load ends', async () => {
@@ -81,12 +86,12 @@ void test('cancelling during the load releases everything once the load ends', a
 });
 
 void test('cancelling during encoding aborts the encoder and releases the renderer', async () => {
-  encoder.createGIF.mockImplementation(async (_frames, signal) => {
+  encoder.finish.mockImplementation(async (signal) => {
     await captureUntilAborted(signal);
     return new Blob();
   });
   const job = await startJob();
-  expect(encoder.createGIF).toHaveBeenCalledTimes(1);
+  expect(encoder.finish).toHaveBeenCalledTimes(1);
 
   await act(() => Promise.resolve(job.unmount()));
 

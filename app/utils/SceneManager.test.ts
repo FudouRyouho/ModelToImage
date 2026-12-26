@@ -331,8 +331,13 @@ void test('captureFrames rotates the root by frameAngle on the configured axis o
         domElement: { toDataURL: () => 'frame' },
       },
     });
-    const frames = await manager.captureFrames();
-    assert.equal(frames.length, 7);
+    let added = 0;
+    const first = await manager.captureFrames(() => {
+      added++;
+      return Promise.resolve();
+    });
+    assert.equal(added, 7);
+    assert.equal(first, 'frame');
     seen.forEach((rotation, i) => {
       const expected = [0, 0, 0];
       expected['xyz'.indexOf(axis)] = frameAngle(i, 7);
@@ -728,13 +733,19 @@ void test('captureFrames stops between frames once the signal aborts', async () 
       domElement: { toDataURL: () => 'frame' },
     },
   });
-  await assert.rejects(manager.captureFrames(controller.signal), {
-    name: 'AbortError',
-  });
+  await assert.rejects(
+    manager.captureFrames(() => Promise.resolve(), controller.signal),
+    {
+      name: 'AbortError',
+    },
+  );
   assert.equal(rendered, 3);
-  await assert.rejects(manager.captureFrames(controller.signal), {
-    name: 'AbortError',
-  });
+  await assert.rejects(
+    manager.captureFrames(() => Promise.resolve(), controller.signal),
+    {
+      name: 'AbortError',
+    },
+  );
   assert.equal(rendered, 3);
 });
 
@@ -750,10 +761,15 @@ void test('captureFrames reports each captured frame', async () => {
     },
     renderer: { render() {}, domElement: { toDataURL: () => 'frame' } },
   });
-  await manager.captureFrames(undefined, (done, total) =>
-    seen.push(`${done}/${total}`),
+  await manager.captureFrames(
+    () => {
+      seen.push('frame');
+      return Promise.resolve();
+    },
+    undefined,
+    (done, total) => seen.push(`${done}/${total}`),
   );
-  assert.deepEqual(seen, ['1/3', '2/3', '3/3']);
+  assert.deepEqual(seen, ['frame', '1/3', 'frame', '2/3', 'frame', '3/3']);
 });
 
 void test('loading an OBJ without geometry fails with a readable message', async () => {
